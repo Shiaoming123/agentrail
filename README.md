@@ -92,6 +92,8 @@ Current desktop shell bootstrap includes:
 - checklist toggling, done, and archive actions persisted locally.
 - Rust-side follow-up status transition checks.
 - Rust-side privacy-safe follow-up view models with a card-level privacy mode toggle.
+- context-rich desktop rows with source, waiting reason, project/thread, checklist, and artifact/link signals.
+- expanded detail context rail with checklist, resume prompt copy, artifact/URL opening, snooze, done, and archive actions.
 - minimal file-drop ingestion from the app config `ingest/inbox` directory.
 - Rust-validated opening for registered artifact files/directories and registered HTTP(S) URLs.
 

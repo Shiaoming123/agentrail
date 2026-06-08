@@ -26,6 +26,65 @@ function sourceLabel(source: FollowUpContextCapsule["source"]) {
   return labels[source];
 }
 
+function statusLabel(status: FollowUpState) {
+  const labels: Record<FollowUpState, string> = {
+    inbox: "Waiting",
+    pinned: "Pinned",
+    snoozed: "Snoozed",
+    done: "Done",
+    archived: "Archived",
+  };
+
+  return labels[status];
+}
+
+function compactPath(path: string | null) {
+  if (!path) {
+    return "";
+  }
+
+  const segments = path.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] ?? path;
+}
+
+function contextSignal(followUp: FollowUpViewModel) {
+  const project = compactPath(followUp.projectPath);
+
+  if (project) {
+    return project;
+  }
+
+  if (followUp.sourceThreadId) {
+    return followUp.sourceThreadId;
+  }
+
+  return `${sourceLabel(followUp.source)} source`;
+}
+
+function resourceSignal(followUp: FollowUpViewModel) {
+  const signals = [];
+
+  if (followUp.artifactPaths.length > 0) {
+    signals.push(`${followUp.artifactPaths.length} artifact${followUp.artifactPaths.length === 1 ? "" : "s"}`);
+  }
+
+  if (followUp.urls.length > 0) {
+    signals.push(`${followUp.urls.length} link${followUp.urls.length === 1 ? "" : "s"}`);
+  }
+
+  return signals.join(" · ");
+}
+
+function checklistSignal(followUp: FollowUpViewModel) {
+  const remaining = followUp.items.filter((item) => !item.completed).length;
+
+  if (remaining === 0 && followUp.items.length > 0) {
+    return "Checklist clear";
+  }
+
+  return `${remaining} open item${remaining === 1 ? "" : "s"}`;
+}
+
 function nextPrivacyMode(current: PrivacyMode) {
   const index = privacyModes.indexOf(current);
   return privacyModes[(index + 1) % privacyModes.length];
@@ -277,8 +336,18 @@ function App() {
     }
   }
 
+  async function copyResumePrompt(prompt: string) {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setOpenStatus("Resume prompt copied");
+    } catch {
+      setOpenStatus("Resume prompt could not be copied");
+    }
+  }
+
   const selected = followUps.find((followUp) => followUp.id === selectedId) ?? followUps[0];
   const openCount = followUps.filter((followUp) => followUp.status !== "done" && followUp.status !== "archived").length;
+  const activeSources = Array.from(new Set(followUps.map((followUp) => sourceLabel(followUp.source)))).join(" · ");
 
   return (
     <main className="app-shell">
@@ -291,23 +360,40 @@ function App() {
               <p>{openCount} follow-ups from agents</p>
             </div>
           </div>
-          <span className="count-badge">{openCount}</span>
+          <div className="header-status">
+            <span className={shellStatus?.ingestionPaused ? "health-dot paused" : "health-dot ready"} />
+            <span className="count-badge">{openCount}</span>
+          </div>
         </header>
+
+        <div className="source-strip" aria-label="Source status">
+          <span>{activeSources || "No active sources"}</span>
+          <strong>{shellStatus?.ingestionPaused ? "Paused" : "Ready"}</strong>
+        </div>
 
         <div className="follow-list">
           {followUps.slice(0, 5).map((followUp) => (
-            <article
+            <button
               className={followUp.id === selected?.id ? "follow-row selected" : "follow-row"}
               key={followUp.id}
               onClick={() => setSelectedId(followUp.id)}
+              type="button"
             >
               <span className={`status-dot ${followUp.status}`} aria-hidden="true" />
-              <div className="row-copy">
-                <h2>{followUp.title}</h2>
-                <p>{followUp.waitingOn}</p>
+              <div className="row-main">
+                <div className="row-title-line">
+                  <h2>{followUp.title}</h2>
+                  <span className="source-tag">{sourceLabel(followUp.source)}</span>
+                </div>
+                <p className="waiting-reason">{followUp.waitingOn}</p>
+                <div className="context-line">
+                  <span>{statusLabel(followUp.status)}</span>
+                  <span>{contextSignal(followUp)}</span>
+                  <span>{checklistSignal(followUp)}</span>
+                  {resourceSignal(followUp) ? <span>{resourceSignal(followUp)}</span> : null}
+                </div>
               </div>
-              <span className="source-tag">{sourceLabel(followUp.source)}</span>
-            </article>
+            </button>
           ))}
         </div>
 
@@ -328,22 +414,24 @@ function App() {
         </form>
 
         <footer className="card-footer">
-          <span>
+          <p>
             {shellStatus ? `Shortcut ${shellStatus.globalShortcut}` : `Contract ${loadState}`} · Privacy{" "}
             {privacyLabel(privacyMode)}
-          </span>
-          <button type="button" onClick={importDrops} aria-label="Import ingestion drop files">
-            Import
-          </button>
-          <button type="button" onClick={toggleIngestionPaused} aria-label="Pause or resume ingestion">
-            {shellStatus?.ingestionPaused ? "Resume" : "Pause"}
-          </button>
-          <button type="button" onClick={toggleWindow} aria-label="Show or hide card window">
-            Hide
-          </button>
-          <button type="button" onClick={cyclePrivacyMode} aria-label="Cycle privacy mode">
-            {privacyLabel(privacyMode)}
-          </button>
+          </p>
+          <div className="footer-actions">
+            <button type="button" onClick={importDrops} aria-label="Import ingestion drop files">
+              Import
+            </button>
+            <button type="button" onClick={toggleIngestionPaused} aria-label="Pause or resume ingestion">
+              {shellStatus?.ingestionPaused ? "Resume" : "Pause"}
+            </button>
+            <button type="button" onClick={toggleWindow} aria-label="Show or hide card window">
+              Hide
+            </button>
+            <button type="button" onClick={cyclePrivacyMode} aria-label="Cycle privacy mode">
+              {privacyLabel(privacyMode)}
+            </button>
+          </div>
         </footer>
       </section>
 
@@ -359,7 +447,30 @@ function App() {
           <h2>{selected.title}</h2>
           <p>{selected.summary}</p>
 
+          <div className="context-rail" aria-label="Follow-up context">
+            <div>
+              <span>Waiting</span>
+              <strong>{selected.waitingOn}</strong>
+            </div>
+            <div>
+              <span>Last action</span>
+              <strong>{selected.lastAgentAction}</strong>
+            </div>
+            <div>
+              <span>Project or thread</span>
+              <strong>{contextSignal(selected)}</strong>
+            </div>
+            <div>
+              <span>Updated</span>
+              <strong>{new Date(selected.updatedAt).toLocaleString()}</strong>
+            </div>
+          </div>
+
           <div className="checklist">
+            <div className="section-heading">
+              <h3>Checklist</h3>
+              <span>{checklistSignal(selected)}</span>
+            </div>
             {selected.items.map((item) => (
               <button className="check-item" key={item.id} onClick={() => toggleItem(selected.id, item.id)} type="button">
                 <span className={item.completed ? "check done" : "check"}>{item.completed ? "✓" : ""}</span>
@@ -369,7 +480,12 @@ function App() {
           </div>
 
           <div className="resume-box">
-            <h3>Resume context</h3>
+            <div className="section-heading">
+              <h3>Resume context</h3>
+              <button type="button" onClick={() => copyResumePrompt(selected.resumePrompt)}>
+                Copy
+              </button>
+            </div>
             <p>{selected.resumePrompt}</p>
           </div>
 
@@ -408,6 +524,9 @@ function App() {
           ) : null}
 
           <div className="detail-actions">
+            <button type="button" onClick={() => setStatus(selected.id, "snoozed")}>
+              Snooze
+            </button>
             <button type="button" onClick={() => setStatus(selected.id, "done")}>
               Done
             </button>
