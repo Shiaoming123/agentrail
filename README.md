@@ -143,3 +143,11 @@ curl -X POST "http://127.0.0.1:<port>/api/followups" \
 ```
 
 If `AGENTRAIL_API_TOKEN` is missing, `/api/*` returns `503` and does not write data. Payloads share the same validation, URL scheme whitelist, 64KB size limit, and dedupe behavior as file-drop ingestion.
+
+To smoke-check a running local API, use the active port shown in the app:
+
+```bash
+AGENTRAIL_API_TOKEN="replace-with-a-local-token" npm run verify:local-api -- <port>
+```
+
+The smoke check verifies status, unauthorized rejection, authorized write, and dedupe behavior. It writes one follow-up with `dedupeKey` set to `agentrail-local-api-smoke`; repeated runs should dedupe that same smoke card rather than creating more cards.
