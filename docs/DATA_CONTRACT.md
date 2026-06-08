@@ -43,6 +43,7 @@ The Web UI must not assume it receives raw capsule data. Rust currently enforces
 
 - `private` capsules are at least `hide_paths`, even when UI privacy is `off`.
 - `secret` capsules are at least `blur_titles`.
+- `hide_paths` removes structured project paths, source thread IDs, dedupe keys, and registered artifact paths; it also redacts obvious local path fragments from returned text fields.
 - `private_summary` removes checklist text, artifact paths, URLs, project paths, source thread IDs, dedupe keys, and resume context from the returned view model.
 
 ## IngestionDropPayload

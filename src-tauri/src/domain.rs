@@ -368,6 +368,20 @@ impl FollowUpViewModel {
         self.source_thread_id = None;
         self.project_path = None;
         self.dedupe_key = None;
+        self.title = redact_local_paths(&self.title);
+        self.summary = redact_local_paths(&self.summary);
+        self.last_agent_action = redact_local_paths(&self.last_agent_action);
+        self.waiting_on = redact_local_paths(&self.waiting_on);
+        self.resume_prompt = redact_local_paths(&self.resume_prompt);
+        self.items = self
+            .items
+            .iter()
+            .map(|item| ChecklistItem {
+                id: item.id.clone(),
+                text: redact_local_paths(&item.text),
+                completed: item.completed,
+            })
+            .collect();
         self.artifact_paths = self
             .artifact_paths
             .iter()
@@ -378,6 +392,15 @@ impl FollowUpViewModel {
                     ArtifactKind::Directory => "Hidden directory".into(),
                 },
                 kind: artifact.kind.clone(),
+            })
+            .collect();
+        self.urls = self
+            .urls
+            .iter()
+            .map(|url| UrlRef {
+                id: url.id.clone(),
+                url: url.url.clone(),
+                label: url.label.as_ref().map(|label| redact_local_paths(label)),
             })
             .collect();
     }
@@ -441,6 +464,64 @@ impl SensitivityLevel {
             Self::Secret => PrivacyMode::BlurTitles,
         }
     }
+}
+
+fn redact_local_paths(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut index = 0;
+
+    while index < value.len() {
+        let rest = &value[index..];
+        let Some(char) = rest.chars().next() else {
+            break;
+        };
+
+        if starts_local_path(value, index) {
+            output.push_str("Hidden path");
+            index = local_path_end(value, index);
+            continue;
+        }
+
+        output.push(char);
+        index += char.len_utf8();
+    }
+
+    output
+}
+
+fn starts_local_path(value: &str, index: usize) -> bool {
+    let rest = &value[index..];
+    if rest.starts_with("~/")
+        || rest.starts_with("/Users/")
+        || rest.starts_with("/Volumes/")
+        || rest.starts_with("/home/")
+        || rest.starts_with("/private/")
+        || rest.starts_with("/tmp/")
+        || rest.starts_with("/var/")
+    {
+        return true;
+    }
+
+    let bytes = value.as_bytes();
+    index + 2 < bytes.len()
+        && bytes[index].is_ascii_alphabetic()
+        && bytes[index + 1] == b':'
+        && matches!(bytes[index + 2], b'/' | b'\\')
+}
+
+fn local_path_end(value: &str, start: usize) -> usize {
+    for (offset, char) in value[start..].char_indices().skip(1) {
+        if char.is_whitespace()
+            || matches!(
+                char,
+                ',' | ';' | ')' | ']' | '}' | '"' | '\'' | '`' | '，' | '。' | '、'
+            )
+        {
+            return start + offset;
+        }
+    }
+
+    value.len()
 }
 
 pub fn seed_followups() -> Vec<FollowUpContextCapsule> {
@@ -571,6 +652,42 @@ mod tests {
         assert_eq!(view.project_path, None);
         assert_eq!(view.source_thread_id, None);
         assert_eq!(view.title, followup.title);
+    }
+
+    #[test]
+    fn view_model_should_redact_local_paths_from_text_when_paths_are_hidden() {
+        let mut followup = seed_followups().remove(0);
+        followup.title = "Open /Users/example/project/README.md".into();
+        followup.summary = "Generated at /Volumes/work/client-a/report.md".into();
+        followup.last_agent_action = "Updated ~/agentrail/private-notes.md".into();
+        followup.waiting_on = "Review C:\\Users\\example\\project\\main.rs".into();
+        followup.resume_prompt = "Continue from /tmp/agentrail/project".into();
+        followup.items = vec![ChecklistItem {
+            id: "path-item".into(),
+            text: "Check /Users/example/project/src/lib.rs".into(),
+            completed: false,
+        }];
+        followup.urls = vec![UrlRef {
+            id: "url-with-path-label".into(),
+            url: "https://example.com/report".into(),
+            label: Some("Report from /Users/example/project/report.md".into()),
+        }];
+
+        let view = FollowUpViewModel::from_capsule(&followup, PrivacyMode::HidePaths);
+
+        assert!(!view.title.contains("/Users/"));
+        assert!(!view.summary.contains("/Volumes/"));
+        assert!(!view.last_agent_action.contains("~/"));
+        assert!(!view.waiting_on.contains("C:\\"));
+        assert!(!view.resume_prompt.contains("/tmp/"));
+        assert!(!view.items[0].text.contains("/Users/"));
+        assert!(!view.urls[0]
+            .label
+            .as_ref()
+            .expect("url label")
+            .contains("/Users/"));
+        assert_eq!(view.title, "Open Hidden path");
+        assert_eq!(view.urls[0].url, "https://example.com/report");
     }
 
     #[test]
