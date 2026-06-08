@@ -279,6 +279,40 @@ h1 {
   letter-spacing: 0;
 }
 
+.resource-panel,
+.resource-list {
+  display: grid;
+  gap: 8px;
+}
+
+.resource-list h3 {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.resource-button {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+}
+
+.resource-button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-button strong,
+.open-status {
+  color: #496073;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
 .detail-actions {
   display: flex;
 }

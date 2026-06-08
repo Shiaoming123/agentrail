@@ -45,6 +45,7 @@ function App() {
   const [followUps, setFollowUps] = useState<FollowUpViewModel[]>(seedFollowUps);
   const [loadState, setLoadState] = useState<"seed" | "tauri">("seed");
   const [ingestionStatus, setIngestionStatus] = useState("Drop JSON into inbox");
+  const [openStatus, setOpenStatus] = useState("");
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("off");
   const [shellStatus, setShellStatus] = useState<ShellStatus | null>(null);
   const [selectedId, setSelectedId] = useState(seedFollowUps[0]?.id ?? "");
@@ -194,6 +195,30 @@ function App() {
     }
   }
 
+  async function openArtifact(followupId: string, artifactId: string) {
+    try {
+      await invoke("open_followup_artifact", {
+        followupId,
+        artifactId,
+      });
+      setOpenStatus("Opened artifact");
+    } catch {
+      setOpenStatus("Artifact could not be opened");
+    }
+  }
+
+  async function openUrl(followupId: string, urlId: string) {
+    try {
+      await invoke("open_followup_url", {
+        followupId,
+        urlId,
+      });
+      setOpenStatus("Opened URL");
+    } catch {
+      setOpenStatus("URL could not be opened");
+    }
+  }
+
   const selected = followUps.find((followUp) => followUp.id === selectedId) ?? followUps[0];
   const openCount = followUps.filter((followUp) => followUp.status !== "done" && followUp.status !== "archived").length;
 
@@ -286,6 +311,40 @@ function App() {
             <h3>Resume context</h3>
             <p>{selected.resumePrompt}</p>
           </div>
+
+          {selected.artifactPaths.length > 0 || selected.urls.length > 0 ? (
+            <div className="resource-panel">
+              {selected.artifactPaths.length > 0 ? (
+                <div className="resource-list">
+                  <h3>Artifacts</h3>
+                  {selected.artifactPaths.map((artifact) => (
+                    <button
+                      className="resource-button"
+                      key={artifact.id}
+                      onClick={() => openArtifact(selected.id, artifact.id)}
+                      type="button"
+                    >
+                      <span>{artifact.path}</span>
+                      <strong>Open</strong>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {selected.urls.length > 0 ? (
+                <div className="resource-list">
+                  <h3>Links</h3>
+                  {selected.urls.map((url) => (
+                    <button className="resource-button" key={url.id} onClick={() => openUrl(selected.id, url.id)} type="button">
+                      <span>{url.label ?? url.url}</span>
+                      <strong>Open</strong>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {openStatus ? <p className="open-status">{openStatus}</p> : null}
+            </div>
+          ) : null}
 
           <div className="detail-actions">
             <button type="button" onClick={() => setStatus(selected.id, "done")}>

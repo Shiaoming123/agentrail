@@ -76,10 +76,10 @@ Bootstrap status:
 - Follow-ups are stored in local SQLite app config storage after first launch.
 - The card can manually add follow-ups, toggle checklist items, and mark selected follow-ups done or archived.
 - The card can import minimal `.json` file-drop payloads from the app config `ingest/inbox` directory.
+- The card can open registered artifact files/directories and registered HTTP(S) URLs through Rust-validated Tauri opener commands.
 
 Still pending:
 
 - Verify menu-bar behavior manually in the packaged `.app`.
 - Decide whether always-on-top should be default or user-configurable.
-- Add file, directory, and URL opener commands for stored artifacts.
 - Add signing, entitlements, and notarization notes after the first packaged build.

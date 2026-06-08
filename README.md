@@ -91,6 +91,7 @@ Current desktop shell bootstrap includes:
 - checklist toggling, done, and archive actions persisted locally.
 - Rust-side privacy-safe follow-up view models with a card-level privacy mode toggle.
 - minimal file-drop ingestion from the app config `ingest/inbox` directory.
+- Rust-validated opening for registered artifact files/directories and registered HTTP(S) URLs.
 
 ## Minimal Ingestion
 

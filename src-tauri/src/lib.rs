@@ -3,8 +3,8 @@ mod storage;
 mod system_shell;
 
 use storage::{
-    create_manual_followup, import_ingestion_drops, list_followups, set_followup_status,
-    setup_storage, toggle_checklist_item,
+    create_manual_followup, import_ingestion_drops, list_followups, open_followup_artifact,
+    open_followup_url, set_followup_status, setup_storage, toggle_checklist_item,
 };
 use system_shell::{
     get_shell_status, hide_card_window, setup_system_shell, show_card_window, toggle_card_window,
@@ -25,6 +25,8 @@ pub fn run() {
             list_followups,
             create_manual_followup,
             import_ingestion_drops,
+            open_followup_artifact,
+            open_followup_url,
             toggle_checklist_item,
             set_followup_status,
             show_card_window,

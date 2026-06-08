@@ -91,9 +91,15 @@ The seed data is intentionally small. On first run it is copied into the local S
 - `list_followups`
 - `create_manual_followup`
 - `import_ingestion_drops`
+- `open_followup_artifact`
+- `open_followup_url`
 - `toggle_checklist_item`
 - `set_followup_status`
 
 Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.
 
 `import_ingestion_drops` scans the app config `ingest/inbox` directory for `.json` files, imports valid payloads, moves imported and deduped files to `ingest/processed`, and moves invalid files to `ingest/invalid`.
+
+`open_followup_artifact` accepts only a `followupId` and an `artifactId`. Rust loads the raw stored follow-up, verifies the artifact is registered on that follow-up, resolves relative paths under `projectPath`, rejects project-root escapes, confirms the file or directory exists, and then opens it through the Tauri opener plugin.
+
+`open_followup_url` accepts only a `followupId` and a `urlId`. Rust loads the raw stored follow-up, verifies the URL is registered on that follow-up, and only opens `http://` or `https://` URLs.

@@ -8,10 +8,11 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use tauri::{App, AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::domain::{
-    seed_followups, FollowUpContextCapsule, FollowUpState, FollowUpViewModel, IngestionDropPayload,
-    ManualFollowUpInput, PrivacyMode,
+    seed_followups, ArtifactKind, FollowUpContextCapsule, FollowUpState, FollowUpViewModel,
+    IngestionDropPayload, ManualFollowUpInput, PrivacyMode,
 };
 
 const MAX_INGESTION_FILE_BYTES: u64 = 64 * 1024;
@@ -141,6 +142,36 @@ pub fn import_ingestion_drops(
         invalid_dir: dirs.invalid.to_string_lossy().into_owned(),
         followups,
     })
+}
+
+#[tauri::command]
+pub fn open_followup_artifact(
+    app: AppHandle,
+    state: State<'_, StorageState>,
+    followup_id: String,
+    artifact_id: String,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|error| error.to_string())?;
+    let followup = load_followup(&conn, &followup_id)?;
+    let path = resolve_registered_artifact_path(&followup, &artifact_id)?;
+    app.opener()
+        .open_path(path.to_string_lossy().to_string(), None::<String>)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn open_followup_url(
+    app: AppHandle,
+    state: State<'_, StorageState>,
+    followup_id: String,
+    url_id: String,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|error| error.to_string())?;
+    let followup = load_followup(&conn, &followup_id)?;
+    let url = registered_url(&followup, &url_id)?;
+    app.opener()
+        .open_url(url, None::<String>)
+        .map_err(|error| error.to_string())
 }
 
 fn open_database(path: &Path) -> Result<Connection, String> {
@@ -387,9 +418,67 @@ fn move_drop_file(path: &Path, target_dir: &Path) -> Result<(), String> {
     fs::rename(path, target).map_err(|error| error.to_string())
 }
 
+fn resolve_registered_artifact_path(
+    followup: &FollowUpContextCapsule,
+    artifact_id: &str,
+) -> Result<PathBuf, String> {
+    let artifact = followup
+        .artifact_paths
+        .iter()
+        .find(|artifact| artifact.id == artifact_id)
+        .ok_or_else(|| format!("Artifact not registered on follow-up: {artifact_id}"))?;
+
+    let raw_path = Path::new(&artifact.path);
+    let path = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        let project_path = followup
+            .project_path
+            .as_ref()
+            .ok_or_else(|| "Relative artifact paths require projectPath".to_string())?;
+        Path::new(project_path).join(raw_path)
+    };
+
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+
+    if let Some(project_path) = &followup.project_path {
+        let project_root = Path::new(project_path)
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !canonical.starts_with(&project_root) {
+            return Err("Artifact path escapes projectPath".into());
+        }
+    }
+
+    match artifact.kind {
+        ArtifactKind::File if !canonical.is_file() => {
+            Err("Registered artifact is not a file".into())
+        }
+        ArtifactKind::Directory if !canonical.is_dir() => {
+            Err("Registered artifact is not a directory".into())
+        }
+        _ => Ok(canonical),
+    }
+}
+
+fn registered_url(followup: &FollowUpContextCapsule, url_id: &str) -> Result<String, String> {
+    let url = followup
+        .urls
+        .iter()
+        .find(|url| url.id == url_id)
+        .ok_or_else(|| format!("URL not registered on follow-up: {url_id}"))?;
+
+    if !url.url.starts_with("http://") && !url.url.starts_with("https://") {
+        return Err("Registered URL must start with http:// or https://".into());
+    }
+
+    Ok(url.url.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{ArtifactRef, ChecklistItem, SensitivityLevel, SourceKind, UrlRef};
 
     #[test]
     fn database_should_seed_and_toggle_checklist_items() {
@@ -480,6 +569,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn artifact_path_should_resolve_registered_file_inside_project() {
+        let project_root = temp_project_dir("artifact-inside");
+        let file_path = project_root.join("README.md");
+        fs::write(&file_path, "example").expect("artifact file");
+        let followup = test_followup_with_artifact(
+            &project_root,
+            ArtifactRef {
+                id: "artifact-readme".into(),
+                path: "README.md".into(),
+                kind: ArtifactKind::File,
+            },
+        );
+
+        let resolved =
+            resolve_registered_artifact_path(&followup, "artifact-readme").expect("resolved");
+
+        assert_eq!(resolved, file_path.canonicalize().expect("canonical file"));
+    }
+
+    #[test]
+    fn artifact_path_should_reject_paths_that_escape_project_root() {
+        let project_root = temp_project_dir("artifact-escape");
+        let outside_root = temp_project_dir("artifact-outside");
+        let outside_file = outside_root.join("secret.txt");
+        fs::write(&outside_file, "secret").expect("outside file");
+        let followup = test_followup_with_artifact(
+            &project_root,
+            ArtifactRef {
+                id: "artifact-secret".into(),
+                path: outside_file.to_string_lossy().into_owned(),
+                kind: ArtifactKind::File,
+            },
+        );
+
+        let error = resolve_registered_artifact_path(&followup, "artifact-secret")
+            .expect_err("escape rejected");
+
+        assert!(error.contains("escapes"));
+    }
+
+    #[test]
+    fn registered_url_should_reject_non_http_schemes() {
+        let mut followup = test_followup_with_artifact(
+            &temp_project_dir("url-scheme"),
+            ArtifactRef {
+                id: "artifact-empty".into(),
+                path: "missing.md".into(),
+                kind: ArtifactKind::File,
+            },
+        );
+        followup.urls = vec![UrlRef {
+            id: "url-private".into(),
+            url: "file:///tmp/private.txt".into(),
+            label: None,
+        }];
+
+        let error = registered_url(&followup, "url-private").expect_err("url rejected");
+
+        assert!(error.contains("http:// or https://"));
+    }
+
     fn temp_ingestion_dirs(name: &str) -> IngestionDirs {
         let root = std::env::temp_dir().join(format!(
             "agentrail-{name}-{}",
@@ -489,6 +640,45 @@ mod tests {
             inbox: root.join("inbox"),
             processed: root.join("processed"),
             invalid: root.join("invalid"),
+        }
+    }
+
+    fn temp_project_dir(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "agentrail-{name}-{}",
+            Utc::now().timestamp_millis()
+        ));
+        create_dir_all(&root).expect("project dir");
+        root
+    }
+
+    fn test_followup_with_artifact(
+        project_root: &Path,
+        artifact: ArtifactRef,
+    ) -> FollowUpContextCapsule {
+        FollowUpContextCapsule {
+            id: "followup-artifact-test".into(),
+            source: SourceKind::Manual,
+            source_thread_id: None,
+            project_path: Some(project_root.to_string_lossy().into_owned()),
+            title: "Artifact test".into(),
+            summary: "Artifact test".into(),
+            last_agent_action: "Created artifact".into(),
+            waiting_on: "Open artifact".into(),
+            items: vec![ChecklistItem {
+                id: "check-artifact".into(),
+                text: "Open artifact".into(),
+                completed: false,
+            }],
+            artifact_paths: vec![artifact],
+            urls: Vec::new(),
+            resume_prompt: "Resume artifact test".into(),
+            sensitivity_level: SensitivityLevel::Normal,
+            ingestion_status: crate::domain::IngestionStatus::Received,
+            dedupe_key: None,
+            status: FollowUpState::Inbox,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
         }
     }
 }
