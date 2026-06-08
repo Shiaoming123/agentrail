@@ -31,11 +31,38 @@ pub struct IngestionImportResult {
     pub followups: Vec<FollowUpViewModel>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestionHealth {
+    pub source: String,
+    pub status: String,
+    pub paused: bool,
+    pub pending_drop_count: usize,
+    pub last_import_at: Option<String>,
+    pub last_imported_count: usize,
+    pub last_deduped_count: usize,
+    pub last_invalid_count: usize,
+    pub last_error: Option<String>,
+    pub inbox_dir: String,
+    pub processed_dir: String,
+    pub invalid_dir: String,
+    pub max_file_bytes: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 struct IngestionImportCounts {
     imported_count: usize,
     deduped_count: usize,
     invalid_count: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct IngestionHealthSnapshot {
+    last_import_at: Option<String>,
+    last_imported_count: usize,
+    last_deduped_count: usize,
+    last_invalid_count: usize,
+    last_error: Option<String>,
 }
 
 struct IngestionDirs {
@@ -46,6 +73,7 @@ struct IngestionDirs {
 
 pub struct StorageState {
     conn: Mutex<Connection>,
+    ingestion_health: Mutex<IngestionHealthSnapshot>,
 }
 
 pub fn setup_storage(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
@@ -55,6 +83,7 @@ pub fn setup_storage(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let conn = open_database(&db_path)?;
     app.manage(StorageState {
         conn: Mutex::new(conn),
+        ingestion_health: Mutex::new(IngestionHealthSnapshot::default()),
     });
     Ok(())
 }
@@ -137,8 +166,15 @@ pub fn import_ingestion_drops(
     let dirs = ingestion_dirs(&app)?;
     ensure_ingestion_dirs(&dirs)?;
     let conn = state.conn.lock().map_err(|error| error.to_string())?;
-    let counts = process_ingestion_drops(&conn, &dirs)?;
+    let counts = match process_ingestion_drops(&conn, &dirs) {
+        Ok(counts) => counts,
+        Err(error) => {
+            record_ingestion_error(&state, error.clone())?;
+            return Err(error);
+        }
+    };
     let followups = load_followup_view_models(&conn, privacy_mode)?;
+    record_ingestion_success(&state, &counts)?;
 
     Ok(IngestionImportResult {
         imported_count: counts.imported_count,
@@ -149,6 +185,25 @@ pub fn import_ingestion_drops(
         invalid_dir: dirs.invalid.to_string_lossy().into_owned(),
         followups,
     })
+}
+
+#[tauri::command]
+pub fn get_ingestion_health(
+    app: AppHandle,
+    state: State<'_, StorageState>,
+) -> Result<IngestionHealth, String> {
+    let dirs = ingestion_dirs(&app)?;
+    let paused = system_shell::ingestion_paused(&app)?;
+    let pending_result =
+        ensure_ingestion_dirs(&dirs).and_then(|()| pending_drop_count(&dirs.inbox));
+
+    match pending_result {
+        Ok(pending_drop_count) => ingestion_health(&state, &dirs, paused, pending_drop_count),
+        Err(error) => {
+            record_ingestion_error(&state, error)?;
+            ingestion_health(&state, &dirs, paused, 0)
+        }
+    }
 }
 
 #[tauri::command]
@@ -538,6 +593,94 @@ fn ensure_ingestion_dirs(dirs: &IngestionDirs) -> Result<(), String> {
     create_dir_all(&dirs.invalid).map_err(|error| error.to_string())
 }
 
+fn pending_drop_count(inbox: &Path) -> Result<usize, String> {
+    let entries = fs::read_dir(inbox)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+
+    Ok(entries
+        .iter()
+        .filter(|entry| {
+            let path = entry.path();
+            path.is_file() && path.extension().and_then(|value| value.to_str()) == Some("json")
+        })
+        .count())
+}
+
+fn record_ingestion_success(
+    state: &StorageState,
+    counts: &IngestionImportCounts,
+) -> Result<(), String> {
+    let mut health = state
+        .ingestion_health
+        .lock()
+        .map_err(|error| error.to_string())?;
+    health.last_import_at = Some(Utc::now().to_rfc3339());
+    health.last_imported_count = counts.imported_count;
+    health.last_deduped_count = counts.deduped_count;
+    health.last_invalid_count = counts.invalid_count;
+    health.last_error = None;
+    Ok(())
+}
+
+fn record_ingestion_error(state: &StorageState, error: String) -> Result<(), String> {
+    let mut health = state
+        .ingestion_health
+        .lock()
+        .map_err(|lock_error| lock_error.to_string())?;
+    health.last_error = Some(error);
+    Ok(())
+}
+
+fn ingestion_health(
+    state: &StorageState,
+    dirs: &IngestionDirs,
+    paused: bool,
+    pending_drop_count: usize,
+) -> Result<IngestionHealth, String> {
+    let health = state
+        .ingestion_health
+        .lock()
+        .map_err(|error| error.to_string())?
+        .clone();
+
+    Ok(health.into_health(dirs, paused, pending_drop_count))
+}
+
+impl IngestionHealthSnapshot {
+    fn into_health(
+        self,
+        dirs: &IngestionDirs,
+        paused: bool,
+        pending_drop_count: usize,
+    ) -> IngestionHealth {
+        let status = if paused {
+            "paused"
+        } else if self.last_error.is_some() {
+            "error"
+        } else {
+            "ready"
+        };
+
+        IngestionHealth {
+            source: "file_drop".into(),
+            status: status.into(),
+            paused,
+            pending_drop_count,
+            last_import_at: self.last_import_at,
+            last_imported_count: self.last_imported_count,
+            last_deduped_count: self.last_deduped_count,
+            last_invalid_count: self.last_invalid_count,
+            last_error: self.last_error,
+            inbox_dir: dirs.inbox.to_string_lossy().into_owned(),
+            processed_dir: dirs.processed.to_string_lossy().into_owned(),
+            invalid_dir: dirs.invalid.to_string_lossy().into_owned(),
+            max_file_bytes: MAX_INGESTION_FILE_BYTES,
+        }
+    }
+}
+
 fn process_ingestion_drops(
     conn: &Connection,
     dirs: &IngestionDirs,
@@ -872,6 +1015,51 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn pending_drop_count_should_only_count_json_files() {
+        let dirs = temp_ingestion_dirs("pending-count");
+        ensure_ingestion_dirs(&dirs).expect("dirs");
+        fs::write(dirs.inbox.join("one.json"), "{}").expect("json");
+        fs::write(dirs.inbox.join("notes.txt"), "ignore").expect("txt");
+        create_dir_all(dirs.inbox.join("nested.json")).expect("directory");
+
+        let count = pending_drop_count(&dirs.inbox).expect("pending count");
+
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn ingestion_health_should_surface_ready_error_and_paused_states() {
+        let dirs = temp_ingestion_dirs("health-state");
+        let ready = IngestionHealthSnapshot {
+            last_import_at: Some("2026-06-08T10:00:00Z".into()),
+            last_imported_count: 2,
+            last_deduped_count: 1,
+            last_invalid_count: 0,
+            last_error: None,
+        }
+        .into_health(&dirs, false, 3);
+
+        let error = IngestionHealthSnapshot {
+            last_error: Some("cannot read inbox".into()),
+            ..IngestionHealthSnapshot::default()
+        }
+        .into_health(&dirs, false, 0);
+
+        let paused = IngestionHealthSnapshot {
+            last_error: Some("old error".into()),
+            ..IngestionHealthSnapshot::default()
+        }
+        .into_health(&dirs, true, 0);
+
+        assert_eq!(ready.status, "ready");
+        assert_eq!(ready.pending_drop_count, 3);
+        assert_eq!(ready.last_imported_count, 2);
+        assert_eq!(error.status, "error");
+        assert_eq!(error.last_error.as_deref(), Some("cannot read inbox"));
+        assert_eq!(paused.status, "paused");
     }
 
     #[test]

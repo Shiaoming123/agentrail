@@ -80,6 +80,28 @@ Rust returns `ShellStatus` to keep the Web UI, tray/menu actions, and system she
 
 Rust emits `shell-status-changed` whenever tray/menu actions or UI commands change shell status. The Web UI listens to this event and updates its local controls.
 
+## IngestionHealth
+
+Rust returns `IngestionHealth` so the desktop card can explain file-drop source status before the full Phase 2 HTTP API exists.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `source` | `file_drop` | Current minimal ingestion adapter. |
+| `status` | `ready`, `paused`, `error` | Derived from shell pause state and the latest ingestion error. |
+| `paused` | boolean | Mirrors shared shell ingestion pause state. |
+| `pendingDropCount` | number | Count of pending `.json` files in `ingest/inbox`. |
+| `lastImportAt` | string or null | Process-local timestamp for the latest import attempt that completed. |
+| `lastImportedCount` | number | Latest imported file count. |
+| `lastDedupedCount` | number | Latest deduped file count. |
+| `lastInvalidCount` | number | Latest invalid file count. |
+| `lastError` | string or null | Latest source health error, such as an unreadable inbox. |
+| `inboxDir` | string | File-drop inbox path. |
+| `processedDir` | string | Imported and deduped file destination. |
+| `invalidDir` | string | Invalid file destination. |
+| `maxFileBytes` | number | Maximum accepted drop payload size. |
+
+This is intentionally process-local for V0. It gives the UI a reliable Ready / Paused / Error surface without adding a separate source-health database table before the HTTP API exists.
+
 ## SQLite Storage
 
 The canonical stored value remains `payload_json`, a serialized `FollowUpContextCapsule`. Rust also maintains indexed columns for query, migration, and ingestion behavior:
@@ -126,6 +148,7 @@ The seed data is intentionally small. On first run it is copied into the local S
 
 - `list_followups`
 - `create_manual_followup`
+- `get_ingestion_health`
 - `import_ingestion_drops`
 - `open_followup_artifact`
 - `open_followup_url`
@@ -139,6 +162,8 @@ Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privac
 `set_followup_status` validates state transitions in Rust before persisting them. Active follow-ups can move between active and closed states, but closed follow-ups cannot be reopened by the current V0 command surface.
 
 `import_ingestion_drops` scans the app config `ingest/inbox` directory for `.json` files, imports valid payloads, moves imported and deduped files to `ingest/processed`, and moves invalid files to `ingest/invalid`.
+
+`get_ingestion_health` reports file-drop source status, pending JSON count, inbox paths, latest import counts, and the latest source error. The Web UI uses this to show Ready, Paused, or Error before the full local HTTP API status panel is implemented.
 
 `open_followup_artifact` accepts only a `followupId` and an `artifactId`. Rust loads the raw stored follow-up, verifies the artifact is registered on that follow-up, resolves relative paths under `projectPath`, rejects project-root escapes, confirms the file or directory exists, and then opens it through the Tauri opener plugin.
 

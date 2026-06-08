@@ -203,6 +203,10 @@ h1 {
   color: #2f6c4c;
   flex-shrink: 0;
   font-size: 11px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .follow-list {
@@ -328,13 +332,15 @@ h1 {
   line-height: 24px;
 }
 
-.context-rail {
+.context-rail,
+.source-health {
   display: grid;
   gap: 8px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.context-rail div {
+.context-rail div,
+.source-health div {
   background: #f7f9fc;
   border: 1px solid rgba(78, 97, 121, 0.12);
   border-radius: 8px;
@@ -345,12 +351,14 @@ h1 {
 }
 
 .context-rail span,
+.source-health span,
 .section-heading span {
   color: #788596;
   font-size: 11px;
 }
 
-.context-rail strong {
+.context-rail strong,
+.source-health strong {
   color: #2b3748;
   font-size: 12px;
   font-weight: 600;
@@ -473,7 +481,8 @@ h1 {
     gap: 7px;
   }
 
-  .context-rail {
+  .context-rail,
+  .source-health {
     grid-template-columns: 1fr 1fr;
   }
 }

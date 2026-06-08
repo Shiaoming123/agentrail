@@ -95,6 +95,7 @@ Current desktop shell bootstrap includes:
 - context-rich desktop rows with source, waiting reason, project/thread, checklist, and artifact/link signals.
 - expanded detail context rail with checklist, resume prompt copy, artifact/URL opening, snooze, done, and archive actions.
 - minimal file-drop ingestion from the app config `ingest/inbox` directory.
+- file-drop source health for Ready, Paused, Error, pending JSON count, last import counts, and inbox paths.
 - Rust-validated opening for registered artifact files/directories and registered HTTP(S) URLs.
 
 ## Minimal Ingestion

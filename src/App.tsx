@@ -6,6 +6,7 @@ import type {
   FollowUpContextCapsule,
   FollowUpState,
   FollowUpViewModel,
+  IngestionHealth,
   IngestionImportResult,
   ManualFollowUpInput,
   PrivacyMode,
@@ -85,6 +86,30 @@ function checklistSignal(followUp: FollowUpViewModel) {
   return `${remaining} open item${remaining === 1 ? "" : "s"}`;
 }
 
+function ingestionHealthLabel(health: IngestionHealth | null) {
+  if (!health) {
+    return "Health unknown";
+  }
+
+  if (health.status === "paused") {
+    return `Paused · ${health.pendingDropCount} pending`;
+  }
+
+  if (health.status === "error") {
+    return health.lastError ? `Error · ${health.lastError}` : "Error";
+  }
+
+  return `Ready · ${health.pendingDropCount} pending`;
+}
+
+function lastImportLabel(health: IngestionHealth | null) {
+  if (!health?.lastImportAt) {
+    return "No imports yet";
+  }
+
+  return new Date(health.lastImportAt).toLocaleString();
+}
+
 function nextPrivacyMode(current: PrivacyMode) {
   const index = privacyModes.indexOf(current);
   return privacyModes[(index + 1) % privacyModes.length];
@@ -105,6 +130,7 @@ function App() {
   const [followUps, setFollowUps] = useState<FollowUpViewModel[]>(seedFollowUps);
   const [loadState, setLoadState] = useState<"seed" | "tauri">("seed");
   const [ingestionStatus, setIngestionStatus] = useState("Drop JSON into inbox");
+  const [ingestionHealth, setIngestionHealth] = useState<IngestionHealth | null>(null);
   const [openStatus, setOpenStatus] = useState("");
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("off");
   const [shellStatus, setShellStatus] = useState<ShellStatus | null>(null);
@@ -169,6 +195,10 @@ function App() {
   }, []);
 
   useEffect(() => {
+    refreshIngestionHealth();
+  }, []);
+
+  useEffect(() => {
     let unlisten: (() => void) | undefined;
 
     async function listenForShellStatus() {
@@ -176,7 +206,7 @@ function App() {
         unlisten = await listen<ShellStatus>("shell-status-changed", (event) => {
           setShellStatus(event.payload);
           setPrivacyMode(event.payload.privacyMode);
-          setIngestionStatus(event.payload.ingestionPaused ? "Ingestion paused" : "Ingestion ready");
+          refreshIngestionHealth();
         });
       } catch {
         unlisten = undefined;
@@ -195,6 +225,18 @@ function App() {
       setShellStatus(await invoke<ShellStatus>("toggle_card_window"));
     } catch {
       setShellStatus(null);
+    }
+  }
+
+  async function refreshIngestionHealth() {
+    try {
+      const health = await invoke<IngestionHealth>("get_ingestion_health");
+      setIngestionHealth(health);
+      setIngestionStatus(ingestionHealthLabel(health));
+      return health;
+    } catch {
+      setIngestionStatus("Health unavailable");
+      return null;
     }
   }
 
@@ -269,7 +311,7 @@ function App() {
     try {
       const status = await invoke<ShellStatus>("toggle_ingestion_paused");
       setShellStatus(status);
-      setIngestionStatus(status.ingestionPaused ? "Ingestion paused" : "Ingestion ready");
+      await refreshIngestionHealth();
     } catch {
       setIngestionStatus("Pause toggle failed");
     }
@@ -307,7 +349,9 @@ function App() {
       setIngestionStatus(
         `${result.importedCount} imported · ${result.dedupedCount} deduped · ${result.invalidCount} invalid`,
       );
+      await refreshIngestionHealth();
     } catch {
+      await refreshIngestionHealth();
       setIngestionStatus("Import failed");
     }
   }
@@ -368,7 +412,7 @@ function App() {
 
         <div className="source-strip" aria-label="Source status">
           <span>{activeSources || "No active sources"}</span>
-          <strong>{shellStatus?.ingestionPaused ? "Paused" : "Ready"}</strong>
+          <strong>{ingestionHealthLabel(ingestionHealth)}</strong>
         </div>
 
         <div className="follow-list">
@@ -446,6 +490,29 @@ function App() {
           </div>
           <h2>{selected.title}</h2>
           <p>{selected.summary}</p>
+
+          <div className="source-health" aria-label="Ingestion source health">
+            <div>
+              <span>File drop</span>
+              <strong>{ingestionHealthLabel(ingestionHealth)}</strong>
+            </div>
+            <div>
+              <span>Last import</span>
+              <strong>{lastImportLabel(ingestionHealth)}</strong>
+            </div>
+            <div>
+              <span>Last result</span>
+              <strong>
+                {ingestionHealth
+                  ? `${ingestionHealth.lastImportedCount} imported · ${ingestionHealth.lastDedupedCount} deduped · ${ingestionHealth.lastInvalidCount} invalid`
+                  : "Unknown"}
+              </strong>
+            </div>
+            <div>
+              <span>Inbox</span>
+              <strong>{ingestionHealth?.inboxDir ?? "Unavailable"}</strong>
+            </div>
+          </div>
 
           <div className="context-rail" aria-label="Follow-up context">
             <div>

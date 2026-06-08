@@ -3,8 +3,9 @@ mod storage;
 mod system_shell;
 
 use storage::{
-    create_manual_followup, import_ingestion_drops, list_followups, open_followup_artifact,
-    open_followup_url, set_followup_status, setup_storage, toggle_checklist_item,
+    create_manual_followup, get_ingestion_health, import_ingestion_drops, list_followups,
+    open_followup_artifact, open_followup_url, set_followup_status, setup_storage,
+    toggle_checklist_item,
 };
 use system_shell::{
     get_shell_status, hide_card_window, set_shell_privacy_mode, setup_system_shell,
@@ -25,6 +26,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_followups,
             create_manual_followup,
+            get_ingestion_health,
             import_ingestion_drops,
             open_followup_artifact,
             open_followup_url,

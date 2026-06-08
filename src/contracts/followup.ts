@@ -63,6 +63,24 @@ export interface IngestionImportResult {
   followups: FollowUpViewModel[];
 }
 
+export type IngestionHealthStatus = "ready" | "paused" | "error";
+
+export interface IngestionHealth {
+  source: "file_drop";
+  status: IngestionHealthStatus;
+  paused: boolean;
+  pendingDropCount: number;
+  lastImportAt: string | null;
+  lastImportedCount: number;
+  lastDedupedCount: number;
+  lastInvalidCount: number;
+  lastError: string | null;
+  inboxDir: string;
+  processedDir: string;
+  invalidDir: string;
+  maxFileBytes: number;
+}
+
 export interface ManualFollowUpInput {
   title: string;
   waitingOn: string;
