@@ -10,6 +10,7 @@ The project is currently moving from product and visual prototype into the Tauri
 - Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 - Shared agent workflow: [AGENTS.md](AGENTS.md)
 - Bootstrap data contract: [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md)
+- Codex local API prompt template: [docs/CODEX_PROMPT_TEMPLATE.md](docs/CODEX_PROMPT_TEMPLATE.md)
 - macOS development policy: [docs/MACOS_DEVELOPMENT.md](docs/MACOS_DEVELOPMENT.md)
 - Static prototype: [design/prototype.html](design/prototype.html)
 - Prototype screenshots: [design/screens](design/screens)
@@ -143,6 +144,8 @@ curl -X POST "http://127.0.0.1:<port>/api/followups" \
 ```
 
 If `AGENTRAIL_API_TOKEN` is missing, `/api/*` returns `503` and does not write data. Payloads share the same validation, URL scheme whitelist, 64KB size limit, and dedupe behavior as file-drop ingestion.
+
+The detail panel includes a connection area with Local API, file-drop health, inbox path, max body size, and a `Copy Codex prompt` action. The static prompt template lives in [docs/CODEX_PROMPT_TEMPLATE.md](docs/CODEX_PROMPT_TEMPLATE.md); the in-app copy action fills in the active local API port.
 
 To smoke-check a running local API, use the active port shown in the app:
 

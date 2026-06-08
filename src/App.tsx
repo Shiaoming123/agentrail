@@ -131,6 +131,47 @@ function localApiLabel(status: LocalApiStatus | null) {
   return `API ready · ${status.bindAddress}:${status.port}`;
 }
 
+function localApiEndpoint(status: LocalApiStatus | null) {
+  if (!status?.serverRunning || status.port === 0) {
+    return "http://127.0.0.1:<port>";
+  }
+
+  return `http://${status.bindAddress}:${status.port}`;
+}
+
+function codexPromptTemplate(status: LocalApiStatus | null) {
+  const endpoint = localApiEndpoint(status);
+  const tokenEnvVar = status?.tokenEnvVar ?? "AGENTRAIL_API_TOKEN";
+
+  return `When you finish this task, leave an AgenTrail follow-up by calling the user's local API.
+
+Use this endpoint:
+POST ${endpoint}/api/followups
+
+Authentication:
+- Read the token from $${tokenEnvVar}.
+- Send it as Authorization: Bearer $${tokenEnvVar}.
+- Never print, log, or store the token.
+
+Payload rules:
+- Use camelCase fields.
+- Keep the body under 64KB.
+- Include a stable dedupeKey for the project and task.
+- Include source, sourceThreadId when available, projectPath when safe, title, waitingOn, items, artifactPaths, urls, resumePrompt, sensitivityLevel, and dedupeKey.
+
+Example:
+curl -X POST "${endpoint}/api/followups" \\
+  -H "Authorization: Bearer $${tokenEnvVar}" \\
+  -H "Content-Type: application/json" \\
+  --data '{
+    "source": "codex-cli",
+    "title": "Review generated follow-up",
+    "waitingOn": "Waiting on you · confirm the next action",
+    "items": ["Review the completed work", "Decide the next action"],
+    "dedupeKey": "replace-with-project-task-key"
+  }'`;
+}
+
 function nextPrivacyMode(current: PrivacyMode) {
   const index = privacyModes.indexOf(current);
   return privacyModes[(index + 1) % privacyModes.length];
@@ -420,6 +461,15 @@ function App() {
     }
   }
 
+  async function copyCodexPrompt() {
+    try {
+      await navigator.clipboard.writeText(codexPromptTemplate(localApiStatus));
+      setOpenStatus("Codex prompt copied");
+    } catch {
+      setOpenStatus("Codex prompt could not be copied");
+    }
+  }
+
   const selected = followUps.find((followUp) => followUp.id === selectedId) ?? followUps[0];
   const openCount = followUps.filter((followUp) => followUp.status !== "done" && followUp.status !== "archived").length;
   const activeSources = Array.from(new Set(followUps.map((followUp) => sourceLabel(followUp.source)))).join(" · ");
@@ -523,6 +573,10 @@ function App() {
           <p>{selected.summary}</p>
 
           <div className="source-health" aria-label="Ingestion source health">
+            <div className="connection-summary">
+              <span>Connection</span>
+              <strong>{localApiLabel(localApiStatus)}</strong>
+            </div>
             <div>
               <span>File drop</span>
               <strong>{ingestionHealthLabel(ingestionHealth)}</strong>
@@ -551,6 +605,21 @@ function App() {
               <span>API limit</span>
               <strong>{localApiStatus ? `${localApiStatus.maxBodyBytes} bytes` : "Unavailable"}</strong>
             </div>
+          </div>
+
+          <div className="connection-actions" aria-label="Connection actions">
+            <button type="button" onClick={copyCodexPrompt}>
+              Copy Codex prompt
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                refreshIngestionHealth();
+                refreshLocalApiStatus();
+              }}
+            >
+              Refresh connection
+            </button>
           </div>
 
           <div className="context-rail" aria-label="Follow-up context">
