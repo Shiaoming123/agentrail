@@ -17,6 +17,7 @@ use crate::domain::{
 use crate::system_shell;
 
 const MAX_INGESTION_FILE_BYTES: u64 = 64 * 1024;
+const SCHEMA_VERSION_FOLLOWUP_INDEXES: i64 = 1;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +117,7 @@ pub fn set_followup_status(
 ) -> Result<Vec<FollowUpViewModel>, String> {
     let conn = state.conn.lock().map_err(|error| error.to_string())?;
     let mut followup = load_followup(&conn, &followup_id)?;
+    validate_status_transition(&followup.status, &status)?;
     followup.status = status;
     followup.updated_at = Utc::now().to_rfc3339();
     upsert_followup(&conn, &followup)?;
@@ -189,8 +191,26 @@ fn open_database(path: &Path) -> Result<Connection, String> {
 fn migrate(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY NOT NULL,
+            applied_at TEXT NOT NULL
+        );
+        ",
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "
         CREATE TABLE IF NOT EXISTS followups (
             id TEXT PRIMARY KEY NOT NULL,
+            source TEXT NOT NULL DEFAULT 'manual',
+            source_thread_id TEXT,
+            project_path TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            waiting_on TEXT NOT NULL DEFAULT '',
+            sensitivity_level TEXT NOT NULL DEFAULT 'normal',
+            ingestion_status TEXT NOT NULL DEFAULT 'received',
+            dedupe_key TEXT,
             status TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -200,7 +220,177 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS idx_followups_updated_at ON followups(updated_at);
         ",
     )
+    .map_err(|error| error.to_string())?;
+
+    add_column_if_missing(
+        conn,
+        "followups",
+        "source",
+        "TEXT NOT NULL DEFAULT 'manual'",
+    )?;
+    add_column_if_missing(conn, "followups", "source_thread_id", "TEXT")?;
+    add_column_if_missing(conn, "followups", "project_path", "TEXT")?;
+    add_column_if_missing(conn, "followups", "title", "TEXT NOT NULL DEFAULT ''")?;
+    add_column_if_missing(conn, "followups", "waiting_on", "TEXT NOT NULL DEFAULT ''")?;
+    add_column_if_missing(
+        conn,
+        "followups",
+        "sensitivity_level",
+        "TEXT NOT NULL DEFAULT 'normal'",
+    )?;
+    add_column_if_missing(
+        conn,
+        "followups",
+        "ingestion_status",
+        "TEXT NOT NULL DEFAULT 'received'",
+    )?;
+    add_column_if_missing(conn, "followups", "dedupe_key", "TEXT")?;
+
+    conn.execute_batch(
+        "
+        CREATE INDEX IF NOT EXISTS idx_followups_source ON followups(source);
+        CREATE INDEX IF NOT EXISTS idx_followups_dedupe_key ON followups(dedupe_key);
+        CREATE INDEX IF NOT EXISTS idx_followups_ingestion_status ON followups(ingestion_status);
+        ",
+    )
+    .map_err(|error| error.to_string())?;
+    backfill_followup_index_columns(conn)?;
+    record_schema_migration(conn, SCHEMA_VERSION_FOLLOWUP_INDEXES)
+}
+
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    if column_exists(conn, table, column)? {
+        return Ok(());
+    }
+
+    conn.execute_batch(&format!(
+        "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+    ))
     .map_err(|error| error.to_string())
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut statement = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?;
+
+    for row in rows {
+        if row.map_err(|error| error.to_string())? == column {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+fn backfill_followup_index_columns(conn: &Connection) -> Result<(), String> {
+    let followups = load_all_followups(conn)?;
+    for followup in followups {
+        update_followup_index_columns(conn, &followup)?;
+    }
+    Ok(())
+}
+
+fn load_all_followups(conn: &Connection) -> Result<Vec<FollowUpContextCapsule>, String> {
+    let mut statement = conn
+        .prepare("SELECT payload_json FROM followups")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+
+    let mut followups = Vec::new();
+    for row in rows {
+        let payload = row.map_err(|error| error.to_string())?;
+        followups.push(serde_json::from_str(&payload).map_err(|error| error.to_string())?);
+    }
+
+    Ok(followups)
+}
+
+fn update_followup_index_columns(
+    conn: &Connection,
+    followup: &FollowUpContextCapsule,
+) -> Result<(), String> {
+    conn.execute(
+        "
+        UPDATE followups
+        SET
+            source = ?2,
+            source_thread_id = ?3,
+            project_path = ?4,
+            title = ?5,
+            waiting_on = ?6,
+            sensitivity_level = ?7,
+            ingestion_status = ?8,
+            dedupe_key = ?9,
+            status = ?10,
+            created_at = ?11,
+            updated_at = ?12
+        WHERE id = ?1
+        ",
+        params![
+            followup.id,
+            enum_to_db_string(&followup.source)?,
+            followup.source_thread_id,
+            followup.project_path,
+            followup.title,
+            followup.waiting_on,
+            enum_to_db_string(&followup.sensitivity_level)?,
+            enum_to_db_string(&followup.ingestion_status)?,
+            followup.dedupe_key,
+            enum_to_db_string(&followup.status)?,
+            followup.created_at,
+            followup.updated_at,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+fn record_schema_migration(conn: &Connection, version: i64) -> Result<(), String> {
+    conn.execute(
+        "
+        INSERT INTO schema_migrations (version, applied_at)
+        VALUES (?1, ?2)
+        ON CONFLICT(version) DO NOTHING
+        ",
+        params![version, Utc::now().to_rfc3339()],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+fn enum_to_db_string<T: serde::Serialize>(value: &T) -> Result<String, String> {
+    serde_json::to_value(value)
+        .map_err(|error| error.to_string())?
+        .as_str()
+        .map(ToString::to_string)
+        .ok_or_else(|| "enum did not serialize to a string".to_string())
+}
+
+fn validate_status_transition(current: &FollowUpState, next: &FollowUpState) -> Result<(), String> {
+    if current == next {
+        return Ok(());
+    }
+
+    match (current, next) {
+        (FollowUpState::Done | FollowUpState::Archived, _) => {
+            Err("Closed follow-ups cannot transition to another status".into())
+        }
+        (_, FollowUpState::Inbox | FollowUpState::Pinned | FollowUpState::Snoozed) => Ok(()),
+        (_, FollowUpState::Done | FollowUpState::Archived) => Ok(()),
+    }
 }
 
 fn seed_if_empty(conn: &Connection) -> Result<(), String> {
@@ -271,23 +461,52 @@ fn load_followup(conn: &Connection, id: &str) -> Result<FollowUpContextCapsule, 
 
 fn upsert_followup(conn: &Connection, followup: &FollowUpContextCapsule) -> Result<(), String> {
     let payload = serde_json::to_string(followup).map_err(|error| error.to_string())?;
-    let status = serde_json::to_value(&followup.status)
-        .map_err(|error| error.to_string())?
-        .as_str()
-        .ok_or_else(|| "status did not serialize to a string".to_string())?
-        .to_string();
+    let status = enum_to_db_string(&followup.status)?;
+    let source = enum_to_db_string(&followup.source)?;
+    let sensitivity_level = enum_to_db_string(&followup.sensitivity_level)?;
+    let ingestion_status = enum_to_db_string(&followup.ingestion_status)?;
 
     conn.execute(
         "
-        INSERT INTO followups (id, status, created_at, updated_at, payload_json)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        INSERT INTO followups (
+            id,
+            source,
+            source_thread_id,
+            project_path,
+            title,
+            waiting_on,
+            sensitivity_level,
+            ingestion_status,
+            dedupe_key,
+            status,
+            created_at,
+            updated_at,
+            payload_json
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
         ON CONFLICT(id) DO UPDATE SET
+            source = excluded.source,
+            source_thread_id = excluded.source_thread_id,
+            project_path = excluded.project_path,
+            title = excluded.title,
+            waiting_on = excluded.waiting_on,
+            sensitivity_level = excluded.sensitivity_level,
+            ingestion_status = excluded.ingestion_status,
+            dedupe_key = excluded.dedupe_key,
             status = excluded.status,
             updated_at = excluded.updated_at,
             payload_json = excluded.payload_json
         ",
         params![
             followup.id,
+            source,
+            followup.source_thread_id,
+            followup.project_path,
+            followup.title,
+            followup.waiting_on,
+            sensitivity_level,
+            ingestion_status,
+            followup.dedupe_key,
             status,
             followup.created_at,
             followup.updated_at,
@@ -390,23 +609,15 @@ fn import_ingestion_file(conn: &Connection, path: &Path) -> Result<ImportOutcome
 }
 
 fn dedupe_key_exists(conn: &Connection, dedupe_key: &str) -> Result<bool, String> {
-    let mut statement = conn
-        .prepare("SELECT payload_json FROM followups")
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM followups WHERE dedupe_key = ?1",
+            params![dedupe_key],
+            |row| row.get(0),
+        )
         .map_err(|error| error.to_string())?;
 
-    for row in rows {
-        let payload = row.map_err(|error| error.to_string())?;
-        let followup: FollowUpContextCapsule =
-            serde_json::from_str(&payload).map_err(|error| error.to_string())?;
-        if followup.dedupe_key.as_deref() == Some(dedupe_key) {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
+    Ok(count > 0)
 }
 
 fn move_drop_file(path: &Path, target_dir: &Path) -> Result<(), String> {
@@ -515,6 +726,95 @@ mod tests {
 
         assert_eq!(followups[0].title, "AgenTrail follow-up");
         assert_eq!(followups[0].project_path, None);
+    }
+
+    #[test]
+    fn migration_should_backfill_index_columns_from_existing_payload_json() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        conn.execute_batch(
+            "
+            CREATE TABLE followups (
+                id TEXT PRIMARY KEY NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            ",
+        )
+        .expect("old schema");
+
+        let mut followup = test_followup_with_artifact(
+            &temp_project_dir("migration-backfill"),
+            ArtifactRef {
+                id: "artifact-empty".into(),
+                path: "README.md".into(),
+                kind: ArtifactKind::File,
+            },
+        );
+        followup.id = "followup-migration-backfill".into();
+        followup.source = SourceKind::Cron;
+        followup.title = "Backfill indexed title".into();
+        followup.waiting_on = "Backfill indexed waiting reason".into();
+        followup.dedupe_key = Some("migration-backfill-key".into());
+        let payload = serde_json::to_string(&followup).expect("payload");
+        conn.execute(
+            "
+            INSERT INTO followups (id, status, created_at, updated_at, payload_json)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ",
+            params![
+                followup.id,
+                enum_to_db_string(&followup.status).expect("status"),
+                followup.created_at,
+                followup.updated_at,
+                payload
+            ],
+        )
+        .expect("old row");
+
+        migrate(&conn).expect("migration");
+
+        let indexed: (String, String, String) = conn
+            .query_row(
+                "
+                SELECT source, title, dedupe_key
+                FROM followups
+                WHERE id = 'followup-migration-backfill'
+                ",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("indexed row");
+        let migration_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+                params![SCHEMA_VERSION_FOLLOWUP_INDEXES],
+                |row| row.get(0),
+            )
+            .expect("migration record");
+
+        assert_eq!(
+            indexed,
+            (
+                "cron".into(),
+                "Backfill indexed title".into(),
+                "migration-backfill-key".into()
+            )
+        );
+        assert_eq!(migration_count, 1);
+        assert!(dedupe_key_exists(&conn, "migration-backfill-key").expect("dedupe query"));
+    }
+
+    #[test]
+    fn status_transition_should_reject_reopening_closed_followups() {
+        assert!(validate_status_transition(&FollowUpState::Inbox, &FollowUpState::Done).is_ok());
+        assert!(validate_status_transition(&FollowUpState::Done, &FollowUpState::Done).is_ok());
+
+        let error = validate_status_transition(&FollowUpState::Done, &FollowUpState::Inbox)
+            .expect_err("closed follow-up cannot reopen");
+
+        assert!(error.contains("Closed follow-ups"));
     }
 
     #[test]

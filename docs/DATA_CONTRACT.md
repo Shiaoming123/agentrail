@@ -80,6 +80,26 @@ Rust returns `ShellStatus` to keep the Web UI, tray/menu actions, and system she
 
 Rust emits `shell-status-changed` whenever tray/menu actions or UI commands change shell status. The Web UI listens to this event and updates its local controls.
 
+## SQLite Storage
+
+The canonical stored value remains `payload_json`, a serialized `FollowUpContextCapsule`. Rust also maintains indexed columns for query, migration, and ingestion behavior:
+
+| Column | Source field | Notes |
+| --- | --- | --- |
+| `source` | `source` | Indexed for future source filters and health views. |
+| `source_thread_id` | `sourceThreadId` | Nullable and privacy-sensitive. |
+| `project_path` | `projectPath` | Nullable and privacy-sensitive. |
+| `title` | `title` | Desktop-scannable title. |
+| `waiting_on` | `waitingOn` | Context signal for card rows. |
+| `sensitivity_level` | `sensitivityLevel` | Supports Rust-side privacy decisions. |
+| `ingestion_status` | `ingestionStatus` | Indexed for future source health and failure views. |
+| `dedupe_key` | `dedupeKey` | Indexed and used by file-drop ingestion to avoid duplicate cards. |
+| `status` | `status` | Indexed and used by active follow-up queries. |
+| `created_at` | `createdAt` | Creation timestamp. |
+| `updated_at` | `updatedAt` | Indexed and used for active follow-up ordering. |
+
+SQLite migrations are recorded in `schema_migrations`. Existing rows from the earlier JSON-only table are backfilled from `payload_json` during migration so dedupe and query indexes work after an app upgrade.
+
 ## Supporting Types
 
 ```ts
@@ -114,7 +134,9 @@ The seed data is intentionally small. On first run it is copied into the local S
 - `set_followup_status`
 - `toggle_ingestion_paused`
 
-Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.
+Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table and mirrors selected fields into indexed columns. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.
+
+`set_followup_status` validates state transitions in Rust before persisting them. Active follow-ups can move between active and closed states, but closed follow-ups cannot be reopened by the current V0 command surface.
 
 `import_ingestion_drops` scans the app config `ingest/inbox` directory for `.json` files, imports valid payloads, moves imported and deduped files to `ingest/processed`, and moves invalid files to `ingest/invalid`.
 
