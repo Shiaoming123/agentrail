@@ -53,6 +53,16 @@ export interface FollowUpViewModel extends FollowUpContextCapsule {
   privacyMode: PrivacyMode;
 }
 
+export interface IngestionImportResult {
+  importedCount: number;
+  dedupedCount: number;
+  invalidCount: number;
+  inboxDir: string;
+  processedDir: string;
+  invalidDir: string;
+  followups: FollowUpViewModel[];
+}
+
 export interface ManualFollowUpInput {
   title: string;
   waitingOn: string;

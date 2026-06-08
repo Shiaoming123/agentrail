@@ -75,6 +75,7 @@ Bootstrap status:
 - Window position persistence is enabled for the main card window.
 - Follow-ups are stored in local SQLite app config storage after first launch.
 - The card can manually add follow-ups, toggle checklist items, and mark selected follow-ups done or archived.
+- The card can import minimal `.json` file-drop payloads from the app config `ingest/inbox` directory.
 
 Still pending:
 

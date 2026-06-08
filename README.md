@@ -90,3 +90,18 @@ Current desktop shell bootstrap includes:
 - manual capture from the desktop card.
 - checklist toggling, done, and archive actions persisted locally.
 - Rust-side privacy-safe follow-up view models with a card-level privacy mode toggle.
+- minimal file-drop ingestion from the app config `ingest/inbox` directory.
+
+## Minimal Ingestion
+
+The current ingestion path is a local file drop. It is intentionally smaller than the full HTTP API planned for Phase 2, but it already lets Codex, cron, or shell scripts write a follow-up into AgenTrail.
+
+On macOS, create the inbox and copy a JSON payload:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/app.agentrail.desktop/ingest/inbox"
+cp examples/ingestion-drop.codex.json \
+  "$HOME/Library/Application Support/app.agentrail.desktop/ingest/inbox/example-codex-drop.json"
+```
+
+Then run the desktop app and press `Import` on the card. AgenTrail imports `.json` files up to 64KB, rejects malformed payloads, moves imported files to `ingest/processed`, moves invalid files to `ingest/invalid`, and uses `dedupeKey` to avoid duplicate cards.

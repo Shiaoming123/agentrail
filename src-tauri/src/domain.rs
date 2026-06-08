@@ -139,6 +139,31 @@ pub struct ManualFollowUpInput {
     pub summary: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestionDropPayload {
+    pub source: Option<SourceKind>,
+    pub source_thread_id: Option<String>,
+    pub project_path: Option<String>,
+    pub title: String,
+    pub summary: Option<String>,
+    pub last_agent_action: Option<String>,
+    pub waiting_on: String,
+    pub items: Option<Vec<String>>,
+    pub artifact_paths: Option<Vec<String>>,
+    pub urls: Option<Vec<IngestionUrlInput>>,
+    pub resume_prompt: Option<String>,
+    pub sensitivity_level: Option<SensitivityLevel>,
+    pub dedupe_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestionUrlInput {
+    pub url: String,
+    pub label: Option<String>,
+}
+
 impl FollowUpContextCapsule {
     pub fn manual(input: ManualFollowUpInput) -> Self {
         let now = Utc::now().to_rfc3339();
@@ -172,6 +197,135 @@ impl FollowUpContextCapsule {
             created_at: now.clone(),
             updated_at: now,
         }
+    }
+
+    pub fn from_ingestion_drop(input: IngestionDropPayload, id_seed: &str) -> Result<Self, String> {
+        let now = Utc::now().to_rfc3339();
+        let id = format!(
+            "ingest-{}-{}",
+            Utc::now().timestamp_millis(),
+            sanitize_id_fragment(id_seed)
+        );
+        let title = required_text(&input.title, "title")?;
+        let waiting_on = required_text(&input.waiting_on, "waitingOn")?;
+        let summary = optional_text(input.summary)
+            .unwrap_or_else(|| "Imported from AgenTrail file drop ingestion.".into());
+        let last_agent_action =
+            optional_text(input.last_agent_action).unwrap_or_else(|| "Imported follow-up".into());
+        let resume_prompt = optional_text(input.resume_prompt)
+            .unwrap_or_else(|| "请基于这个 follow-up 继续推进，并优先确认下一步动作。".into());
+
+        let items = input
+            .items
+            .unwrap_or_else(|| vec!["Review imported agent follow-up".into()])
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                Ok(ChecklistItem {
+                    id: format!("{id}-item-{}", index + 1),
+                    text: required_text(&text, "items")?,
+                    completed: false,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        let artifact_paths = input
+            .artifact_paths
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let path = required_text(&path, "artifactPaths")?;
+                if path.contains('\0') {
+                    return Err("artifactPaths cannot contain NUL bytes".into());
+                }
+
+                Ok(ArtifactRef {
+                    id: format!("{id}-artifact-{}", index + 1),
+                    path,
+                    kind: ArtifactKind::File,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        let urls = input
+            .urls
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(index, input)| {
+                let url = required_text(&input.url, "urls")?;
+                if !is_allowed_url(&url) {
+                    return Err("urls must start with http:// or https://".into());
+                }
+
+                Ok(UrlRef {
+                    id: format!("{id}-url-{}", index + 1),
+                    url,
+                    label: input.label.and_then(|label| optional_text(Some(label))),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        Ok(Self {
+            id,
+            source: input.source.unwrap_or(SourceKind::CodexCli),
+            source_thread_id: input
+                .source_thread_id
+                .and_then(|value| optional_text(Some(value))),
+            project_path: input
+                .project_path
+                .and_then(|value| optional_text(Some(value))),
+            title,
+            summary,
+            last_agent_action,
+            waiting_on,
+            items,
+            artifact_paths,
+            urls,
+            resume_prompt,
+            sensitivity_level: input.sensitivity_level.unwrap_or(SensitivityLevel::Normal),
+            ingestion_status: IngestionStatus::Received,
+            dedupe_key: input
+                .dedupe_key
+                .and_then(|value| optional_text(Some(value))),
+            status: FollowUpState::Inbox,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+}
+
+fn optional_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn required_text(value: &str, field: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        Err(format!("{field} cannot be empty"))
+    } else {
+        Ok(value.into())
+    }
+}
+
+fn is_allowed_url(value: &str) -> bool {
+    value.starts_with("http://") || value.starts_with("https://")
+}
+
+fn sanitize_id_fragment(value: &str) -> String {
+    let sanitized: String = value
+        .chars()
+        .filter(|char| char.is_ascii_alphanumeric() || *char == '-' || *char == '_')
+        .take(48)
+        .collect();
+
+    if sanitized.is_empty() {
+        "drop".into()
+    } else {
+        sanitized
     }
 }
 
@@ -428,5 +582,64 @@ mod tests {
         assert!(view.items.is_empty());
         assert!(view.artifact_paths.is_empty());
         assert_eq!(view.project_path, None);
+    }
+
+    #[test]
+    fn ingestion_drop_should_create_context_capsule() {
+        let followup = FollowUpContextCapsule::from_ingestion_drop(
+            IngestionDropPayload {
+                source: Some(SourceKind::Cron),
+                source_thread_id: Some("cron-learning".into()),
+                project_path: Some("/tmp/example".into()),
+                title: "Review learning summary".into(),
+                summary: None,
+                last_agent_action: Some("Collected links".into()),
+                waiting_on: "Waiting on you · read summary".into(),
+                items: Some(vec!["Read the summary".into()]),
+                artifact_paths: Some(vec!["notes.md".into()]),
+                urls: Some(vec![IngestionUrlInput {
+                    url: "https://example.com".into(),
+                    label: Some("Example".into()),
+                }]),
+                resume_prompt: None,
+                sensitivity_level: Some(SensitivityLevel::Private),
+                dedupe_key: Some("learning-summary".into()),
+            },
+            "learning-summary",
+        )
+        .expect("ingestion follow-up");
+
+        assert_eq!(followup.source, SourceKind::Cron);
+        assert_eq!(followup.items[0].text, "Read the summary");
+        assert_eq!(followup.artifact_paths[0].path, "notes.md");
+        assert_eq!(followup.sensitivity_level, SensitivityLevel::Private);
+    }
+
+    #[test]
+    fn ingestion_drop_should_reject_unknown_url_schemes() {
+        let error = FollowUpContextCapsule::from_ingestion_drop(
+            IngestionDropPayload {
+                source: None,
+                source_thread_id: None,
+                project_path: None,
+                title: "Bad URL".into(),
+                summary: None,
+                last_agent_action: None,
+                waiting_on: "Waiting".into(),
+                items: None,
+                artifact_paths: None,
+                urls: Some(vec![IngestionUrlInput {
+                    url: "file:///tmp/private".into(),
+                    label: None,
+                }]),
+                resume_prompt: None,
+                sensitivity_level: None,
+                dedupe_key: None,
+            },
+            "bad-url",
+        )
+        .expect_err("rejected url");
+
+        assert!(error.contains("http:// or https://"));
     }
 }

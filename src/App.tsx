@@ -5,6 +5,7 @@ import type {
   FollowUpContextCapsule,
   FollowUpState,
   FollowUpViewModel,
+  IngestionImportResult,
   ManualFollowUpInput,
   PrivacyMode,
 } from "./contracts/followup";
@@ -43,6 +44,7 @@ function privacyLabel(mode: PrivacyMode) {
 function App() {
   const [followUps, setFollowUps] = useState<FollowUpViewModel[]>(seedFollowUps);
   const [loadState, setLoadState] = useState<"seed" | "tauri">("seed");
+  const [ingestionStatus, setIngestionStatus] = useState("Drop JSON into inbox");
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("off");
   const [shellStatus, setShellStatus] = useState<ShellStatus | null>(null);
   const [selectedId, setSelectedId] = useState(seedFollowUps[0]?.id ?? "");
@@ -170,6 +172,28 @@ function App() {
     setPrivacyMode((current) => nextPrivacyMode(current));
   }
 
+  async function importDrops() {
+    try {
+      const result = await invoke<IngestionImportResult>("import_ingestion_drops", {
+        privacyMode,
+      });
+      setFollowUps(result.followups);
+      setSelectedId((current) => {
+        if (result.followups.some((followUp) => followUp.id === current)) {
+          return current;
+        }
+
+        return result.followups[0]?.id || "";
+      });
+      setLoadState("tauri");
+      setIngestionStatus(
+        `${result.importedCount} imported · ${result.dedupedCount} deduped · ${result.invalidCount} invalid`,
+      );
+    } catch {
+      setIngestionStatus("Import failed");
+    }
+  }
+
   const selected = followUps.find((followUp) => followUp.id === selectedId) ?? followUps[0];
   const openCount = followUps.filter((followUp) => followUp.status !== "done" && followUp.status !== "archived").length;
 
@@ -225,6 +249,9 @@ function App() {
             {shellStatus ? `Shortcut ${shellStatus.globalShortcut}` : `Contract ${loadState}`} · Privacy{" "}
             {privacyLabel(privacyMode)}
           </span>
+          <button type="button" onClick={importDrops} aria-label="Import ingestion drop files">
+            Import
+          </button>
           <button type="button" onClick={toggleWindow} aria-label="Show or hide card window">
             Hide
           </button>
@@ -241,6 +268,7 @@ function App() {
             <span>{selected.ingestionStatus}</span>
             <span>{selected.sensitivityLevel}</span>
             <span>{privacyLabel(selected.privacyMode)}</span>
+            <span>{ingestionStatus}</span>
           </div>
           <h2>{selected.title}</h2>
           <p>{selected.summary}</p>

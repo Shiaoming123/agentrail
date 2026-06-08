@@ -45,6 +45,26 @@ The Web UI must not assume it receives raw capsule data. Rust currently enforces
 - `secret` capsules are at least `blur_titles`.
 - `private_summary` removes checklist text, artifact paths, URLs, project paths, source thread IDs, dedupe keys, and resume context from the returned view model.
 
+## IngestionDropPayload
+
+The Phase 1 minimal ingestion path accepts `.json` files in the local `ingest/inbox` directory. This payload is intentionally smaller than the future HTTP API and is converted by Rust into a full `FollowUpContextCapsule`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `title` | string | Required. Empty titles are rejected. |
+| `waitingOn` | string | Required. Empty waiting reasons are rejected. |
+| `source` | optional `codex-cli`, `chatgpt`, `cron`, `manual` | Defaults to `codex-cli`. |
+| `sourceThreadId` | optional string | Hidden by privacy-safe view models when needed. |
+| `projectPath` | optional string | Hidden by privacy-safe view models when needed. |
+| `summary` | optional string | Defaults to an imported follow-up summary. |
+| `lastAgentAction` | optional string | Defaults to `Imported follow-up`. |
+| `items` | optional string array | Defaults to one review checklist item. |
+| `artifactPaths` | optional string array | NUL bytes are rejected. |
+| `urls` | optional `{ url, label }[]` | Only `http://` and `https://` URLs are accepted. |
+| `resumePrompt` | optional string | Defaults to a generic resume prompt. |
+| `sensitivityLevel` | optional `normal`, `private`, `secret` | Defaults to `normal`. |
+| `dedupeKey` | optional string | Existing keys are counted as deduped and do not create duplicate rows. |
+
 ## Supporting Types
 
 ```ts
@@ -70,7 +90,10 @@ The seed data is intentionally small. On first run it is copied into the local S
 
 - `list_followups`
 - `create_manual_followup`
+- `import_ingestion_drops`
 - `toggle_checklist_item`
 - `set_followup_status`
 
 Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.
+
+`import_ingestion_drops` scans the app config `ingest/inbox` directory for `.json` files, imports valid payloads, moves imported and deduped files to `ingest/processed`, and moves invalid files to `ingest/invalid`.

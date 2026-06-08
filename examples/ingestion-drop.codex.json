@@ -1,0 +1,25 @@
+{
+  "source": "codex-cli",
+  "sourceThreadId": "codex-thread-example",
+  "projectPath": "/Users/example/project",
+  "title": "Review imported AgenTrail follow-up",
+  "summary": "Codex finished a task and left a follow-up for the desktop card.",
+  "lastAgentAction": "Generated a report draft and listed remaining checks.",
+  "waitingOn": "Waiting on you · imported file drop",
+  "items": [
+    "Review the generated report",
+    "Confirm the next action"
+  ],
+  "artifactPaths": [
+    "README.md"
+  ],
+  "urls": [
+    {
+      "url": "https://github.com/Shiaoming123/agentrail",
+      "label": "AgenTrail repository"
+    }
+  ],
+  "resumePrompt": "请基于这个导入的 follow-up 继续推进，并优先完成未勾选项。",
+  "sensitivityLevel": "private",
+  "dedupeKey": "example-codex-drop"
+}

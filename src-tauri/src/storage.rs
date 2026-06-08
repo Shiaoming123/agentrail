@@ -1,13 +1,45 @@
-use std::{fs::create_dir_all, path::Path, sync::Mutex};
+use std::{
+    fs::{self, create_dir_all},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use chrono::Utc;
 use rusqlite::{params, Connection};
-use tauri::{App, Manager, State};
+use serde::Serialize;
+use tauri::{App, AppHandle, Manager, State};
 
 use crate::domain::{
-    seed_followups, FollowUpContextCapsule, FollowUpState, FollowUpViewModel, ManualFollowUpInput,
-    PrivacyMode,
+    seed_followups, FollowUpContextCapsule, FollowUpState, FollowUpViewModel, IngestionDropPayload,
+    ManualFollowUpInput, PrivacyMode,
 };
+
+const MAX_INGESTION_FILE_BYTES: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestionImportResult {
+    pub imported_count: usize,
+    pub deduped_count: usize,
+    pub invalid_count: usize,
+    pub inbox_dir: String,
+    pub processed_dir: String,
+    pub invalid_dir: String,
+    pub followups: Vec<FollowUpViewModel>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct IngestionImportCounts {
+    imported_count: usize,
+    deduped_count: usize,
+    invalid_count: usize,
+}
+
+struct IngestionDirs {
+    inbox: PathBuf,
+    processed: PathBuf,
+    invalid: PathBuf,
+}
 
 pub struct StorageState {
     conn: Mutex<Connection>,
@@ -86,6 +118,29 @@ pub fn set_followup_status(
     followup.updated_at = Utc::now().to_rfc3339();
     upsert_followup(&conn, &followup)?;
     load_followup_view_models(&conn, privacy_mode)
+}
+
+#[tauri::command]
+pub fn import_ingestion_drops(
+    app: AppHandle,
+    state: State<'_, StorageState>,
+    privacy_mode: Option<PrivacyMode>,
+) -> Result<IngestionImportResult, String> {
+    let dirs = ingestion_dirs(&app)?;
+    ensure_ingestion_dirs(&dirs)?;
+    let conn = state.conn.lock().map_err(|error| error.to_string())?;
+    let counts = process_ingestion_drops(&conn, &dirs)?;
+    let followups = load_followup_view_models(&conn, privacy_mode)?;
+
+    Ok(IngestionImportResult {
+        imported_count: counts.imported_count,
+        deduped_count: counts.deduped_count,
+        invalid_count: counts.invalid_count,
+        inbox_dir: dirs.inbox.to_string_lossy().into_owned(),
+        processed_dir: dirs.processed.to_string_lossy().into_owned(),
+        invalid_dir: dirs.invalid.to_string_lossy().into_owned(),
+        followups,
+    })
 }
 
 fn open_database(path: &Path) -> Result<Connection, String> {
@@ -208,6 +263,130 @@ fn upsert_followup(conn: &Connection, followup: &FollowUpContextCapsule) -> Resu
     Ok(())
 }
 
+fn ingestion_dirs(app: &AppHandle) -> Result<IngestionDirs, String> {
+    let root = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?
+        .join("ingest");
+
+    Ok(IngestionDirs {
+        inbox: root.join("inbox"),
+        processed: root.join("processed"),
+        invalid: root.join("invalid"),
+    })
+}
+
+fn ensure_ingestion_dirs(dirs: &IngestionDirs) -> Result<(), String> {
+    create_dir_all(&dirs.inbox).map_err(|error| error.to_string())?;
+    create_dir_all(&dirs.processed).map_err(|error| error.to_string())?;
+    create_dir_all(&dirs.invalid).map_err(|error| error.to_string())
+}
+
+fn process_ingestion_drops(
+    conn: &Connection,
+    dirs: &IngestionDirs,
+) -> Result<IngestionImportCounts, String> {
+    let mut counts = IngestionImportCounts::default();
+    let mut entries = fs::read_dir(&dirs.inbox)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|value| value.to_str()) != Some("json") {
+            continue;
+        }
+
+        if entry.metadata().map_err(|error| error.to_string())?.len() > MAX_INGESTION_FILE_BYTES {
+            counts.invalid_count += 1;
+            move_drop_file(&path, &dirs.invalid)?;
+            continue;
+        }
+
+        match import_ingestion_file(conn, &path) {
+            Ok(ImportOutcome::Imported) => {
+                counts.imported_count += 1;
+                move_drop_file(&path, &dirs.processed)?;
+            }
+            Ok(ImportOutcome::Deduped) => {
+                counts.deduped_count += 1;
+                move_drop_file(&path, &dirs.processed)?;
+            }
+            Err(_) => {
+                counts.invalid_count += 1;
+                move_drop_file(&path, &dirs.invalid)?;
+            }
+        }
+    }
+
+    Ok(counts)
+}
+
+enum ImportOutcome {
+    Imported,
+    Deduped,
+}
+
+fn import_ingestion_file(conn: &Connection, path: &Path) -> Result<ImportOutcome, String> {
+    let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let payload: IngestionDropPayload =
+        serde_json::from_str(&content).map_err(|error| error.to_string())?;
+    let id_seed = payload
+        .dedupe_key
+        .as_deref()
+        .or_else(|| path.file_stem().and_then(|value| value.to_str()))
+        .unwrap_or("drop")
+        .to_string();
+    let followup = FollowUpContextCapsule::from_ingestion_drop(payload, &id_seed)?;
+
+    if let Some(dedupe_key) = &followup.dedupe_key {
+        if dedupe_key_exists(conn, dedupe_key)? {
+            return Ok(ImportOutcome::Deduped);
+        }
+    }
+
+    upsert_followup(conn, &followup)?;
+    Ok(ImportOutcome::Imported)
+}
+
+fn dedupe_key_exists(conn: &Connection, dedupe_key: &str) -> Result<bool, String> {
+    let mut statement = conn
+        .prepare("SELECT payload_json FROM followups")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+
+    for row in rows {
+        let payload = row.map_err(|error| error.to_string())?;
+        let followup: FollowUpContextCapsule =
+            serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+        if followup.dedupe_key.as_deref() == Some(dedupe_key) {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+fn move_drop_file(path: &Path, target_dir: &Path) -> Result<(), String> {
+    create_dir_all(target_dir).map_err(|error| error.to_string())?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| "drop file has no file name".to_string())?;
+    let target = target_dir.join(format!(
+        "{}-{}",
+        Utc::now().timestamp_millis(),
+        file_name.to_string_lossy()
+    ));
+
+    fs::rename(path, target).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +421,74 @@ mod tests {
 
         assert_eq!(followups[0].title, "AgenTrail follow-up");
         assert_eq!(followups[0].project_path, None);
+    }
+
+    #[test]
+    fn ingestion_drop_should_import_and_dedupe_json_files() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        migrate(&conn).expect("migration");
+        let dirs = temp_ingestion_dirs("import-and-dedupe");
+        ensure_ingestion_dirs(&dirs).expect("dirs");
+        fs::write(
+            dirs.inbox.join("one.json"),
+            r#"{
+              "source": "cron",
+              "title": "Read imported summary",
+              "waitingOn": "Waiting on you · imported",
+              "items": ["Review import"],
+              "dedupeKey": "imported-summary"
+            }"#,
+        )
+        .expect("write import");
+        fs::write(
+            dirs.inbox.join("two.json"),
+            r#"{
+              "source": "cron",
+              "title": "Read imported summary duplicate",
+              "waitingOn": "Waiting on you · imported",
+              "dedupeKey": "imported-summary"
+            }"#,
+        )
+        .expect("write duplicate");
+
+        let counts = process_ingestion_drops(&conn, &dirs).expect("process");
+        let followups = load_followups(&conn).expect("followups");
+
+        assert_eq!(counts.imported_count, 1);
+        assert_eq!(counts.deduped_count, 1);
+        assert_eq!(followups.len(), 1);
+        assert_eq!(followups[0].dedupe_key.as_deref(), Some("imported-summary"));
+    }
+
+    #[test]
+    fn ingestion_drop_should_move_invalid_files() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        migrate(&conn).expect("migration");
+        let dirs = temp_ingestion_dirs("invalid-file");
+        ensure_ingestion_dirs(&dirs).expect("dirs");
+        fs::write(dirs.inbox.join("bad.json"), r#"{"title": ""}"#).expect("write invalid");
+
+        let counts = process_ingestion_drops(&conn, &dirs).expect("process");
+
+        assert_eq!(counts.invalid_count, 1);
+        assert_eq!(
+            fs::read_dir(&dirs.invalid)
+                .expect("invalid dir")
+                .filter_map(Result::ok)
+                .count(),
+            1
+        );
+    }
+
+    fn temp_ingestion_dirs(name: &str) -> IngestionDirs {
+        let root = std::env::temp_dir().join(format!(
+            "agentrail-{name}-{}",
+            Utc::now().timestamp_millis()
+        ));
+        IngestionDirs {
+            inbox: root.join("inbox"),
+            processed: root.join("processed"),
+            invalid: root.join("invalid"),
+        }
     }
 }
