@@ -11,6 +11,7 @@ import type {
   ManualFollowUpInput,
   PrivacyMode,
 } from "./contracts/followup";
+import type { LocalApiStatus } from "./contracts/localApi";
 import type { ShellStatus } from "./contracts/shell";
 import { seedFollowUps } from "./contracts/seed";
 
@@ -110,6 +111,26 @@ function lastImportLabel(health: IngestionHealth | null) {
   return new Date(health.lastImportAt).toLocaleString();
 }
 
+function localApiLabel(status: LocalApiStatus | null) {
+  if (!status) {
+    return "API unknown";
+  }
+
+  if (status.lastError) {
+    return `API error · ${status.lastError}`;
+  }
+
+  if (!status.serverRunning) {
+    return "API stopped";
+  }
+
+  if (!status.tokenConfigured) {
+    return `Token missing · ${status.tokenEnvVar}`;
+  }
+
+  return `API ready · ${status.bindAddress}:${status.port}`;
+}
+
 function nextPrivacyMode(current: PrivacyMode) {
   const index = privacyModes.indexOf(current);
   return privacyModes[(index + 1) % privacyModes.length];
@@ -131,6 +152,7 @@ function App() {
   const [loadState, setLoadState] = useState<"seed" | "tauri">("seed");
   const [ingestionStatus, setIngestionStatus] = useState("Drop JSON into inbox");
   const [ingestionHealth, setIngestionHealth] = useState<IngestionHealth | null>(null);
+  const [localApiStatus, setLocalApiStatus] = useState<LocalApiStatus | null>(null);
   const [openStatus, setOpenStatus] = useState("");
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("off");
   const [shellStatus, setShellStatus] = useState<ShellStatus | null>(null);
@@ -196,6 +218,7 @@ function App() {
 
   useEffect(() => {
     refreshIngestionHealth();
+    refreshLocalApiStatus();
   }, []);
 
   useEffect(() => {
@@ -237,6 +260,14 @@ function App() {
     } catch {
       setIngestionStatus("Health unavailable");
       return null;
+    }
+  }
+
+  async function refreshLocalApiStatus() {
+    try {
+      setLocalApiStatus(await invoke<LocalApiStatus>("get_local_api_status"));
+    } catch {
+      setLocalApiStatus(null);
     }
   }
 
@@ -511,6 +542,14 @@ function App() {
             <div>
               <span>Inbox</span>
               <strong>{ingestionHealth?.inboxDir ?? "Unavailable"}</strong>
+            </div>
+            <div>
+              <span>Local API</span>
+              <strong>{localApiLabel(localApiStatus)}</strong>
+            </div>
+            <div>
+              <span>API limit</span>
+              <strong>{localApiStatus ? `${localApiStatus.maxBodyBytes} bytes` : "Unavailable"}</strong>
             </div>
           </div>
 

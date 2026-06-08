@@ -96,6 +96,7 @@ Current desktop shell bootstrap includes:
 - expanded detail context rail with checklist, resume prompt copy, artifact/URL opening, snooze, done, and archive actions.
 - minimal file-drop ingestion from the app config `ingest/inbox` directory.
 - file-drop source health for Ready, Paused, Error, pending JSON count, last import counts, and inbox paths.
+- local HTTP API bound to `127.0.0.1` with required `AGENTRAIL_API_TOKEN`, random startup port, payload size limits, and shared Rust ingestion validation.
 - Rust-validated opening for registered artifact files/directories and registered HTTP(S) URLs.
 
 ## Minimal Ingestion
@@ -111,3 +112,34 @@ cp examples/ingestion-drop.codex.json \
 ```
 
 Then run the desktop app and press `Import` on the card. AgenTrail imports `.json` files up to 64KB, rejects malformed payloads, moves imported files to `ingest/processed`, moves invalid files to `ingest/invalid`, and uses `dedupeKey` to avoid duplicate cards.
+
+## Local HTTP API
+
+The local API is a Phase 2 entry path for Codex, cron, and shell scripts. It binds only to `127.0.0.1`, uses a random startup port, and requires a token configured before the desktop app starts:
+
+```bash
+export AGENTRAIL_API_TOKEN="replace-with-a-local-token"
+npm run tauri:dev
+```
+
+The current endpoints are:
+
+- `POST /api/followups`
+- `GET /api/ingestion/status`
+
+The UI shows the active bind address, port, token status, and max body size. Example write request:
+
+```bash
+curl -X POST "http://127.0.0.1:<port>/api/followups" \
+  -H "Authorization: Bearer $AGENTRAIL_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{
+    "source": "cron",
+    "title": "Review nightly learning note",
+    "waitingOn": "Learning added · pick one next action",
+    "items": ["Open the note", "Decide whether to continue"],
+    "dedupeKey": "nightly-learning-note"
+  }'
+```
+
+If `AGENTRAIL_API_TOKEN` is missing, `/api/*` returns `503` and does not write data. Payloads share the same validation, URL scheme whitelist, 64KB size limit, and dedupe behavior as file-drop ingestion.

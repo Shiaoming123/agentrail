@@ -1,7 +1,9 @@
 mod domain;
+mod local_api;
 mod storage;
 mod system_shell;
 
+use local_api::{get_local_api_status, setup_local_api};
 use storage::{
     create_manual_followup, get_ingestion_health, import_ingestion_drops, list_followups,
     open_followup_artifact, open_followup_url, set_followup_status, setup_storage,
@@ -21,6 +23,7 @@ pub fn run() {
         .setup(|app| {
             setup_storage(app)?;
             setup_system_shell(app)?;
+            setup_local_api(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,6 +41,7 @@ pub fn run() {
             set_shell_privacy_mode,
             toggle_ingestion_paused,
             get_shell_status,
+            get_local_api_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

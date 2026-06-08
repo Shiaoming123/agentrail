@@ -33,6 +33,13 @@ pub struct IngestionImportResult {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IngestionWriteResult {
+    pub outcome: String,
+    pub followup_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IngestionHealth {
     pub source: String,
     pub status: String,
@@ -192,18 +199,61 @@ pub fn get_ingestion_health(
     app: AppHandle,
     state: State<'_, StorageState>,
 ) -> Result<IngestionHealth, String> {
-    let dirs = ingestion_dirs(&app)?;
-    let paused = system_shell::ingestion_paused(&app)?;
+    ingestion_health_for_app(&app, &state)
+}
+
+pub fn ingestion_health_for_app(
+    app: &AppHandle,
+    state: &StorageState,
+) -> Result<IngestionHealth, String> {
+    let dirs = ingestion_dirs(app)?;
+    let paused = system_shell::ingestion_paused(app)?;
     let pending_result =
         ensure_ingestion_dirs(&dirs).and_then(|()| pending_drop_count(&dirs.inbox));
 
     match pending_result {
-        Ok(pending_drop_count) => ingestion_health(&state, &dirs, paused, pending_drop_count),
+        Ok(pending_drop_count) => ingestion_health(state, &dirs, paused, pending_drop_count),
         Err(error) => {
-            record_ingestion_error(&state, error)?;
-            ingestion_health(&state, &dirs, paused, 0)
+            record_ingestion_error(state, error)?;
+            ingestion_health(state, &dirs, paused, 0)
         }
     }
+}
+
+pub fn import_ingestion_payload(
+    state: &StorageState,
+    payload: IngestionDropPayload,
+    id_seed: &str,
+) -> Result<IngestionWriteResult, String> {
+    let conn = state.conn.lock().map_err(|error| error.to_string())?;
+    let outcome = match import_ingestion_payload_with_conn(&conn, payload, id_seed) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            record_ingestion_error(state, error.clone())?;
+            return Err(error);
+        }
+    };
+
+    let mut counts = IngestionImportCounts::default();
+    let result = match outcome {
+        ImportOutcome::Imported { followup_id } => {
+            counts.imported_count = 1;
+            IngestionWriteResult {
+                outcome: "imported".into(),
+                followup_id: Some(followup_id),
+            }
+        }
+        ImportOutcome::Deduped => {
+            counts.deduped_count = 1;
+            IngestionWriteResult {
+                outcome: "deduped".into(),
+                followup_id: None,
+            }
+        }
+    };
+
+    record_ingestion_success(state, &counts)?;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -706,7 +756,7 @@ fn process_ingestion_drops(
         }
 
         match import_ingestion_file(conn, &path) {
-            Ok(ImportOutcome::Imported) => {
+            Ok(ImportOutcome::Imported { .. }) => {
                 counts.imported_count += 1;
                 move_drop_file(&path, &dirs.processed)?;
             }
@@ -725,7 +775,7 @@ fn process_ingestion_drops(
 }
 
 enum ImportOutcome {
-    Imported,
+    Imported { followup_id: String },
     Deduped,
 }
 
@@ -739,7 +789,15 @@ fn import_ingestion_file(conn: &Connection, path: &Path) -> Result<ImportOutcome
         .or_else(|| path.file_stem().and_then(|value| value.to_str()))
         .unwrap_or("drop")
         .to_string();
-    let followup = FollowUpContextCapsule::from_ingestion_drop(payload, &id_seed)?;
+    import_ingestion_payload_with_conn(conn, payload, &id_seed)
+}
+
+fn import_ingestion_payload_with_conn(
+    conn: &Connection,
+    payload: IngestionDropPayload,
+    id_seed: &str,
+) -> Result<ImportOutcome, String> {
+    let followup = FollowUpContextCapsule::from_ingestion_drop(payload, id_seed)?;
 
     if let Some(dedupe_key) = &followup.dedupe_key {
         if dedupe_key_exists(conn, dedupe_key)? {
@@ -747,8 +805,9 @@ fn import_ingestion_file(conn: &Connection, path: &Path) -> Result<ImportOutcome
         }
     }
 
+    let followup_id = followup.id.clone();
     upsert_followup(conn, &followup)?;
-    Ok(ImportOutcome::Imported)
+    Ok(ImportOutcome::Imported { followup_id })
 }
 
 fn dedupe_key_exists(conn: &Connection, dedupe_key: &str) -> Result<bool, String> {

@@ -102,6 +102,29 @@ Rust returns `IngestionHealth` so the desktop card can explain file-drop source 
 
 This is intentionally process-local for V0. It gives the UI a reliable Ready / Paused / Error surface without adding a separate source-health database table before the HTTP API exists.
 
+## LocalApiStatus
+
+Rust returns `LocalApiStatus` so the UI can show whether the local HTTP API is reachable and protected.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `serverRunning` | boolean | Whether the local HTTP listener started. |
+| `bindAddress` | string | Always `127.0.0.1` in V0. |
+| `port` | number | Random local port assigned at startup. |
+| `tokenConfigured` | boolean | Whether `AGENTRAIL_API_TOKEN` was set when the app started. |
+| `tokenEnvVar` | string | Name of the required token environment variable. |
+| `maxBodyBytes` | number | Maximum accepted HTTP request body size. |
+| `lastError` | string or null | Latest local API server error. |
+
+The local HTTP API currently supports:
+
+```http
+POST /api/followups
+GET /api/ingestion/status
+```
+
+Both endpoints require `Authorization: Bearer <token>` or `X-AgenTrail-Token: <token>`. If `AGENTRAIL_API_TOKEN` is missing, `/api/*` requests return `503` and do not write data. `POST /api/followups` accepts the same camelCase shape as `IngestionDropPayload`, applies the same Rust validation and dedupe rules as file-drop ingestion, and rejects bodies larger than `maxBodyBytes`.
+
 ## SQLite Storage
 
 The canonical stored value remains `payload_json`, a serialized `FollowUpContextCapsule`. Rust also maintains indexed columns for query, migration, and ingestion behavior:
@@ -149,6 +172,7 @@ The seed data is intentionally small. On first run it is copied into the local S
 - `list_followups`
 - `create_manual_followup`
 - `get_ingestion_health`
+- `get_local_api_status`
 - `import_ingestion_drops`
 - `open_followup_artifact`
 - `open_followup_url`
