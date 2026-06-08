@@ -86,6 +86,7 @@ Current desktop shell bootstrap includes:
 - tray/menu-bar entries for show, hide, toggle, and quit.
 - global shortcut `CommandOrControl+Shift+J` for show/hide.
 - window position persistence through the Tauri window-state plugin.
+- shared Rust shell state for card privacy mode and ingestion pause/resume.
 - SQLite-backed local follow-up storage.
 - manual capture from the desktop card.
 - checklist toggling, done, and archive actions persisted locally.

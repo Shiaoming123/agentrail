@@ -65,6 +65,21 @@ The Phase 1 minimal ingestion path accepts `.json` files in the local `ingest/in
 | `sensitivityLevel` | optional `normal`, `private`, `secret` | Defaults to `normal`. |
 | `dedupeKey` | optional string | Existing keys are counted as deduped and do not create duplicate rows. |
 
+## ShellStatus
+
+Rust returns `ShellStatus` to keep the Web UI, tray/menu actions, and system shell behavior aligned.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `windowVisible` | boolean | Whether the companion card window is visible. |
+| `globalShortcut` | string | Current show/hide shortcut label. |
+| `trayEnabled` | boolean | Whether the tray/menu-bar entry is installed. |
+| `windowStateEnabled` | boolean | Whether position persistence is enabled. |
+| `privacyMode` | `off`, `hide_paths`, `blur_titles`, `private_summary` | Shared shell privacy mode used by UI requests for privacy-safe view models. |
+| `ingestionPaused` | boolean | Shared shell ingestion pause state. When true, import commands refuse new drops. |
+
+Rust emits `shell-status-changed` whenever tray/menu actions or UI commands change shell status. The Web UI listens to this event and updates its local controls.
+
 ## Supporting Types
 
 ```ts
@@ -81,6 +96,7 @@ type ArtifactKind = "file" | "directory";
 - Rust source: `src-tauri/src/domain.rs`
 - Tauri command: `list_followups`
 - Storage source: `src-tauri/src/storage.rs`
+- System shell source: `src-tauri/src/system_shell.rs`
 - TypeScript mirror: `src/contracts/followup.ts`
 - UI fallback seed: `src/contracts/seed.ts`
 
@@ -93,8 +109,10 @@ The seed data is intentionally small. On first run it is copied into the local S
 - `import_ingestion_drops`
 - `open_followup_artifact`
 - `open_followup_url`
+- `set_shell_privacy_mode`
 - `toggle_checklist_item`
 - `set_followup_status`
+- `toggle_ingestion_paused`
 
 Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.
 
@@ -103,3 +121,5 @@ Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privac
 `open_followup_artifact` accepts only a `followupId` and an `artifactId`. Rust loads the raw stored follow-up, verifies the artifact is registered on that follow-up, resolves relative paths under `projectPath`, rejects project-root escapes, confirms the file or directory exists, and then opens it through the Tauri opener plugin.
 
 `open_followup_url` accepts only a `followupId` and a `urlId`. Rust loads the raw stored follow-up, verifies the URL is registered on that follow-up, and only opens `http://` or `https://` URLs.
+
+`set_shell_privacy_mode` and `toggle_ingestion_paused` update process-local Rust shell state shared by tray/menu actions and the Web UI. `import_ingestion_drops` refuses to import while ingestion is paused.

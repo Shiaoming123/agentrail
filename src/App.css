@@ -14,7 +14,7 @@
 
 body {
   margin: 0;
-  min-width: 360px;
+  min-width: 0;
   min-height: 100vh;
 }
 
@@ -315,4 +315,22 @@ h1 {
 
 .detail-actions {
   display: flex;
+}
+
+@media (max-width: 420px) {
+  .app-shell {
+    padding: 12px;
+  }
+
+  .capture-form {
+    grid-template-columns: 1fr;
+  }
+
+  .card-footer {
+    flex-wrap: wrap;
+  }
+
+  .card-footer span {
+    flex-basis: 100%;
+  }
 }

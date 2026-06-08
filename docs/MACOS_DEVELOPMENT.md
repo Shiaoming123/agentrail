@@ -71,11 +71,13 @@ Bootstrap status:
 - The main Tauri window is fixed at 380x520 and uses a borderless companion-card shape.
 - The app installs a tray/menu-bar entry with show, hide, toggle, and quit actions.
 - The app registers `CommandOrControl+Shift+J` to show/hide the card.
+- Tray/menu-bar privacy and ingestion pause actions now update Rust shell state instead of acting as placeholders.
 - Closing the card hides it instead of exiting the process.
 - Window position persistence is enabled for the main card window.
 - Follow-ups are stored in local SQLite app config storage after first launch.
 - The card can manually add follow-ups, toggle checklist items, and mark selected follow-ups done or archived.
 - The card can import minimal `.json` file-drop payloads from the app config `ingest/inbox` directory.
+- The card can pause and resume ingestion; import refuses new drops while paused.
 - The card can open registered artifact files/directories and registered HTTP(S) URLs through Rust-validated Tauri opener commands.
 
 Still pending:

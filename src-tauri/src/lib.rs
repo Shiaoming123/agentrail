@@ -7,7 +7,8 @@ use storage::{
     open_followup_url, set_followup_status, setup_storage, toggle_checklist_item,
 };
 use system_shell::{
-    get_shell_status, hide_card_window, setup_system_shell, show_card_window, toggle_card_window,
+    get_shell_status, hide_card_window, set_shell_privacy_mode, setup_system_shell,
+    show_card_window, toggle_card_window, toggle_ingestion_paused,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -32,6 +33,8 @@ pub fn run() {
             show_card_window,
             hide_card_window,
             toggle_card_window,
+            set_shell_privacy_mode,
+            toggle_ingestion_paused,
             get_shell_status,
         ])
         .run(tauri::generate_context!())

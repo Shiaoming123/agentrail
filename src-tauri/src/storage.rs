@@ -14,6 +14,7 @@ use crate::domain::{
     seed_followups, ArtifactKind, FollowUpContextCapsule, FollowUpState, FollowUpViewModel,
     IngestionDropPayload, ManualFollowUpInput, PrivacyMode,
 };
+use crate::system_shell;
 
 const MAX_INGESTION_FILE_BYTES: u64 = 64 * 1024;
 
@@ -127,6 +128,10 @@ pub fn import_ingestion_drops(
     state: State<'_, StorageState>,
     privacy_mode: Option<PrivacyMode>,
 ) -> Result<IngestionImportResult, String> {
+    if system_shell::ingestion_paused(&app)? {
+        return Err("Ingestion is paused".into());
+    }
+
     let dirs = ingestion_dirs(&app)?;
     ensure_ingestion_dirs(&dirs)?;
     let conn = state.conn.lock().map_err(|error| error.to_string())?;

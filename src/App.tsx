@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import "./App.css";
 import type {
   FollowUpContextCapsule,
@@ -92,6 +93,7 @@ function App() {
 
         if (!cancelled) {
           setShellStatus(status);
+          setPrivacyMode(status.privacyMode);
         }
       } catch {
         if (!cancelled) {
@@ -104,6 +106,28 @@ function App() {
 
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+
+    async function listenForShellStatus() {
+      try {
+        unlisten = await listen<ShellStatus>("shell-status-changed", (event) => {
+          setShellStatus(event.payload);
+          setPrivacyMode(event.payload.privacyMode);
+          setIngestionStatus(event.payload.ingestionPaused ? "Ingestion paused" : "Ingestion ready");
+        });
+      } catch {
+        unlisten = undefined;
+      }
+    }
+
+    listenForShellStatus();
+
+    return () => {
+      unlisten?.();
     };
   }, []);
 
@@ -169,11 +193,45 @@ function App() {
     );
   }
 
-  function cyclePrivacyMode() {
-    setPrivacyMode((current) => nextPrivacyMode(current));
+  async function cyclePrivacyMode() {
+    try {
+      const nextMode = nextPrivacyMode(privacyMode);
+      const status = await invoke<ShellStatus>("set_shell_privacy_mode", {
+        privacyMode: nextMode,
+      });
+      setShellStatus(status);
+      setPrivacyMode(status.privacyMode);
+    } catch {
+      setPrivacyMode((current) => nextPrivacyMode(current));
+    }
+  }
+
+  async function toggleIngestionPaused() {
+    try {
+      const status = await invoke<ShellStatus>("toggle_ingestion_paused");
+      setShellStatus(status);
+      setIngestionStatus(status.ingestionPaused ? "Ingestion paused" : "Ingestion ready");
+    } catch {
+      setIngestionStatus("Pause toggle failed");
+    }
   }
 
   async function importDrops() {
+    try {
+      const status = await invoke<ShellStatus>("get_shell_status");
+      setShellStatus(status);
+      setPrivacyMode(status.privacyMode);
+      if (status.ingestionPaused) {
+        setIngestionStatus("Ingestion paused");
+        return;
+      }
+    } catch {
+      if (shellStatus?.ingestionPaused) {
+        setIngestionStatus("Ingestion paused");
+        return;
+      }
+    }
+
     try {
       const result = await invoke<IngestionImportResult>("import_ingestion_drops", {
         privacyMode,
@@ -276,6 +334,9 @@ function App() {
           </span>
           <button type="button" onClick={importDrops} aria-label="Import ingestion drop files">
             Import
+          </button>
+          <button type="button" onClick={toggleIngestionPaused} aria-label="Pause or resume ingestion">
+            {shellStatus?.ingestionPaused ? "Resume" : "Pause"}
           </button>
           <button type="button" onClick={toggleWindow} aria-label="Show or hide card window">
             Hide
