@@ -1,8 +1,8 @@
-# Codex Companion Card PRD
+# AgenTrail PRD
 
 ## 1. Product Summary
 
-Codex Companion Card 是一个贴在桌面上的 AI Agent follow-up 卡片。它不是传统待办软件，也不是 Codex Desktop 的竞品，而是一个低学习成本的桌面入口：把 Codex、ChatGPT、cron、automation 留下的下一步动作、checklist、文件产物和等待用户判断的事项，收口成几张可以扫读和轻操作的小卡片。
+AgenTrail 是一个贴在桌面上的 AI Agent follow-up 卡片。它不是传统待办软件，也不是 Codex Desktop 的竞品，而是一个低学习成本的桌面入口：把 Codex、ChatGPT、cron、automation 留下的下一步动作、checklist、文件产物和等待用户判断的事项，收口成几张可以扫读和轻操作的小卡片。
 
 它的产品形态不是单一 widget，而是一层桌面 companion layer：桌面卡片负责扫读和轻操作，托盘/菜单栏负责常驻状态和恢复入口，全局快捷键负责快速唤起，设置页负责本地接入、隐私和健康状态。
 
@@ -10,7 +10,7 @@ Codex Companion Card 是一个贴在桌面上的 AI Agent follow-up 卡片。它
 
 > AI 做完事以后，自动在桌面留下一张可执行的小卡片。
 
-第一版产品名暂用 `Codex Companion Card`。备选命名包括 `Agent Card`、`Codex Inbox Card`、`Agent Follow-up Card`。
+第一版产品名为 `AgenTrail`。
 
 ## 2. Problem
 
@@ -112,7 +112,7 @@ AI agent 正在从“回答问题”变成“执行任务”。用户让 Codex �
 用户在公共场景或共享屏幕时打开隐私模式。桌面卡片只显示：
 
 ```text
-Codex Companion
+AgenTrail
 3 个 AI follow-up 待处理
 ```
 
@@ -258,7 +258,7 @@ Codex Companion
 - `Normal`：显示标题、项目、来源和文件名。
 - `Hide paths/projects`：隐藏项目名、绝对路径和客户/仓库敏感片段。
 - `Blur titles`：桌面卡片标题模糊或泛化，详情页仍需用户主动展开。
-- `Fully private`：桌面只显示 `Codex Companion` 和待处理数量，不显示 prompt、项目、路径、文件名。
+- `Fully private`：桌面只显示 `AgenTrail` 和待处理数量，不显示 prompt、项目、路径、文件名。
 
 隐私脱敏应由 Rust local engine 返回安全 view model，不能只依赖前端 CSS 隐藏。
 

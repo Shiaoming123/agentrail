@@ -1,0 +1,76 @@
+# Data Contract
+
+This document pins the AgenTrail bootstrap contract shared by Rust, the Web UI, and future ingestion work. It follows the `Follow-up Context Capsule` described in `docs/PRD.md`.
+
+## Contract Ownership
+
+- Rust owns the canonical domain model and must enforce persistence, state transitions, privacy-safe view models, path/URL validation, and ingestion validation.
+- TypeScript mirrors the Rust shape for UI compilation and mock rendering.
+- Future SQLite migrations and local API payloads must preserve these names unless a migration note updates this file.
+
+## FollowUpContextCapsule
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Local stable ID. |
+| `source` | `codex-cli`, `chatgpt`, `cron`, `manual` | Origin adapter. |
+| `sourceThreadId` | string or null | Stable source thread/session/automation ID when available. |
+| `projectPath` | string or null | Sensitive; must be redacted by Rust view models in privacy mode. |
+| `title` | string | Desktop-scannable title. |
+| `summary` | string | Short context summary. |
+| `lastAgentAction` | string | What the AI agent just did. |
+| `waitingOn` | string | What needs user judgment or action. |
+| `items` | `ChecklistItem[]` | Follow-up checklist. |
+| `artifactPaths` | `ArtifactRef[]` | Registered local files or directories. |
+| `urls` | `UrlRef[]` | External links. |
+| `resumePrompt` | string | Suggested prompt for continuing in Codex/ChatGPT. |
+| `sensitivityLevel` | `normal`, `private`, `secret` | Input sensitivity marker. |
+| `ingestionStatus` | `received`, `deduped`, `invalid`, `failed` | Last ingestion result. |
+| `dedupeKey` | string or null | External idempotency key. |
+| `status` | `inbox`, `pinned`, `snoozed`, `done`, `archived` | Local display state. |
+| `createdAt` | ISO-8601 string | Creation timestamp with offset. |
+| `updatedAt` | ISO-8601 string | Last update timestamp with offset. |
+
+## FollowUpViewModel
+
+Rust returns `FollowUpViewModel` objects to the Web UI. The view model has the same desktop-facing fields as `FollowUpContextCapsule`, plus:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `privacyMode` | `off`, `hide_paths`, `blur_titles`, `private_summary` | Effective privacy mode after Rust applies both the requested UI mode and the capsule sensitivity level. |
+
+The Web UI must not assume it receives raw capsule data. Rust currently enforces:
+
+- `private` capsules are at least `hide_paths`, even when UI privacy is `off`.
+- `secret` capsules are at least `blur_titles`.
+- `private_summary` removes checklist text, artifact paths, URLs, project paths, source thread IDs, dedupe keys, and resume context from the returned view model.
+
+## Supporting Types
+
+```ts
+type SourceKind = "codex-cli" | "chatgpt" | "cron" | "manual";
+type FollowUpState = "inbox" | "pinned" | "snoozed" | "done" | "archived";
+type SensitivityLevel = "normal" | "private" | "secret";
+type PrivacyMode = "off" | "hide_paths" | "blur_titles" | "private_summary";
+type IngestionStatus = "received" | "deduped" | "invalid" | "failed";
+type ArtifactKind = "file" | "directory";
+```
+
+## Bootstrap Evidence
+
+- Rust source: `src-tauri/src/domain.rs`
+- Tauri command: `list_followups`
+- Storage source: `src-tauri/src/storage.rs`
+- TypeScript mirror: `src/contracts/followup.ts`
+- UI fallback seed: `src/contracts/seed.ts`
+
+The seed data is intentionally small. On first run it is copied into the local SQLite database so the desktop demo starts with useful follow-ups but subsequent user actions persist locally.
+
+## Current Commands
+
+- `list_followups`
+- `create_manual_followup`
+- `toggle_checklist_item`
+- `set_followup_status`
+
+Each command returns privacy-safe `FollowUpViewModel` rows and accepts a `privacyMode` argument when it needs to refresh the list after a mutation. The current SQLite implementation stores the raw contract payload as JSON in a `followups` table. This keeps the first desktop demo usable while leaving room for a later normalized schema migration.

@@ -1,13 +1,16 @@
-# Codex Companion Card
+# AgenTrail
 
-Codex Companion Card is a local-first desktop companion concept for AI agent follow-ups. It turns outputs from Codex, ChatGPT, cron jobs, and automation workflows into small desktop cards that can be scanned, resumed, snoozed, archived, or handed back to an AI agent.
+AgenTrail is a local-first desktop companion for AI agent follow-ups. It turns outputs from Codex, ChatGPT, cron jobs, and automation workflows into small desktop cards that can be scanned, resumed, snoozed, archived, or handed back to an AI agent.
 
-The project is currently in the product and visual prototype stage.
+The project is currently moving from product and visual prototype into the Tauri MVP bootstrap.
 
 ## Current Artifacts
 
 - Product requirements: [docs/PRD.md](docs/PRD.md)
 - Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
+- Shared agent workflow: [AGENTS.md](AGENTS.md)
+- Bootstrap data contract: [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md)
+- macOS development policy: [docs/MACOS_DEVELOPMENT.md](docs/MACOS_DEVELOPMENT.md)
 - Static prototype: [design/prototype.html](design/prototype.html)
 - Prototype screenshots: [design/screens](design/screens)
 
@@ -43,3 +46,47 @@ python3 -m http.server 4173
 
 Then open <http://127.0.0.1:4173/design/prototype.html>.
 
+## App Bootstrap
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Run the frontend preview only. This is a developer convenience for UI iteration, not the product surface:
+
+```bash
+npm run dev
+```
+
+Run the Tauri desktop shell:
+
+```bash
+npm run tauri:dev
+```
+
+Verify the bootstrap:
+
+```bash
+npm run typecheck
+npm run build
+cd src-tauri && cargo test
+```
+
+The first app skeleton exposes a Rust Tauri command named `list_followups` and mirrors the same `FollowUpContextCapsule` shape in TypeScript. The seed data is intentionally small so future branches can build ingestion, privacy view models, and the UI independently without changing the contract casually.
+
+The product target is the Tauri desktop app. Do not treat a localhost-only preview as completing desktop requirements such as window behavior, tray/menu-bar behavior, global shortcuts, file opening, or privacy-safe native integration.
+
+Current desktop shell bootstrap includes:
+
+- fixed 380x520 borderless companion-card window.
+- always-on-top and skip-taskbar window hints.
+- close-button hides the card instead of quitting.
+- tray/menu-bar entries for show, hide, toggle, and quit.
+- global shortcut `CommandOrControl+Shift+J` for show/hide.
+- window position persistence through the Tauri window-state plugin.
+- SQLite-backed local follow-up storage.
+- manual capture from the desktop card.
+- checklist toggling, done, and archive actions persisted locally.
+- Rust-side privacy-safe follow-up view models with a card-level privacy mode toggle.

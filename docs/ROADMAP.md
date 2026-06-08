@@ -1,8 +1,8 @@
-# Codex Companion Card Roadmap
+# AgenTrail Roadmap
 
 ## 1. Roadmap Summary
 
-Codex Companion Card 的路线围绕一个核心目标展开：
+AgenTrail 的路线围绕一个核心目标展开：
 
 > 先验证“AI agent follow-up 桌面 companion”是否真的能减少用户遗忘和上下文丢失，再扩展同步、生态和原生 widget 能力。
 
